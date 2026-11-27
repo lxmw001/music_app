@@ -46,7 +46,14 @@ class DownloadService {
       (e) => e!['id'] == videoId, orElse: () => null);
     if (entry == null) return null;
     final path = entry['audioUrl'] as String?;
-    if (path == null || !await File(path).exists()) return null;
+    if (path == null) return null;
+    final file = File(path);
+    // Check file exists AND has content (empty files = interrupted download)
+    if (!await file.exists() || await file.length() < 1024) {
+      // Clean up stale metadata entry
+      await _removeMeta(videoId);
+      return null;
+    }
     return path;
   }
 
@@ -91,10 +98,17 @@ class DownloadService {
 
         final stream = yt.videos.streamsClient.get(streamInfo);
         final output = file.openWrite();
-        await for (final chunk in stream) {
-          output.add(chunk);
-          received += chunk.length;
-          onProgress?.call(received, totalSize);
+        try {
+          await for (final chunk in stream) {
+            output.add(chunk);
+            received += chunk.length;
+            onProgress?.call(received, totalSize);
+          }
+        } catch (e) {
+          await output.close();
+          // Delete partial file so it doesn't appear as downloaded
+          if (await file.exists()) await file.delete();
+          rethrow;
         }
         await output.close();
       } finally {
