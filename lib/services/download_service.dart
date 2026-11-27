@@ -79,7 +79,11 @@ class DownloadService {
       try {
         final manifest = await yt.videos.streamsClient.getManifest(
           song.id,
-          ytClients: [YoutubeApiClient.android, YoutubeApiClient.ios],
+          ytClients: [
+            YoutubeApiClient.tvSimplyEmbedded, // embedded player — no rqh=1
+            YoutubeApiClient.androidVr,         // VR client — no rqh=1
+            YoutubeApiClient.ios,
+          ],
         );
         final streamInfo = manifest.audioOnly.withHighestBitrate();
         final totalSize = streamInfo.size.totalBytes;
