@@ -107,6 +107,14 @@ class MainActivity : AudioServiceActivity() {
                     WebViewPlayerService.instance?.releaseWakeLock()
                     result.success(null)
                 }
+                "getYouTubeCookies" -> {
+                    // Returns the Cookie header string for youtube.com from the
+                    // WebView's CookieManager — used by DownloadService to pass
+                    // auth cookies to youtube_explode_dart on the device side.
+                    val cookies = android.webkit.CookieManager.getInstance()
+                        .getCookie("https://www.youtube.com") ?: ""
+                    result.success(cookies)
+                }
                 else -> result.notImplemented()
             }
         }

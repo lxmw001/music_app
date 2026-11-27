@@ -2,14 +2,35 @@ import "package:music_app/utils/logger.dart";
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 import '../models/music_models.dart';
+
+/// YoutubeHttpClient subclass that injects extra cookies (from the WebView's
+/// active YouTube session) into every request. This satisfies YouTube's
+/// bot-check without requiring server-side credentials.
+class _CookieHttpClient extends YoutubeHttpClient {
+  final String _extraCookies;
+
+  _CookieHttpClient(this._extraCookies);
+
+  @override
+  Map<String, String> get headers {
+    final base = Map<String, String>.from(super.headers);
+    final existing = base['cookie'] ?? '';
+    // Merge base consent cookie with the WebView session cookies
+    base['cookie'] = existing.isNotEmpty
+        ? '$existing; $_extraCookies'
+        : _extraCookies;
+    return base;
+  }
+}
 
 class DownloadService {
   static const _metaKey = 'downloaded_songs';
-  static const _serverBase = 'https://music-app-server-950104611859.us-central1.run.app';
+  static const _ytChannel = MethodChannel('com.lxmw.musicapp/youtube_surface');
 
   Future<String?> getDownloadedPath(Song song) async {
     final file = await _localFile(song);
@@ -29,45 +50,51 @@ class DownloadService {
     return path;
   }
 
-  /// Downloads audio for [song] via the server proxy (yt-dlp android client).
-  /// Falls back to nothing on failure — the server resolves the stream URL
-  /// server-side so the Android IP restriction doesn't apply.
+  /// Downloads audio for [song] using youtube_explode_dart.
+  ///
+  /// On Android, injects the WebView's YouTube session cookies so the
+  /// bot-check passes on the device IP. The server proxy is not used because
+  /// Cloud Run's IP is flagged by YouTube's bot detection.
   Future<String?> downloadSong(Song song, {void Function(int, int)? onProgress}) async {
     try {
       final file = await _localFile(song);
       if (await file.exists()) return file.path;
 
-      final uri = Uri.parse('$_serverBase/songs/${song.id}/audio-stream');
-      final request = http.Request('GET', uri);
-
-      // Use an HTTP client with a long timeout — yt-dlp resolution + download
-      // can take 30–60 s for longer tracks.
-      final client = http.Client();
-      try {
-        final streamedResponse = await client.send(request).timeout(
-          const Duration(minutes: 5),
-        );
-
-        if (streamedResponse.statusCode != 200 &&
-            streamedResponse.statusCode != 206) {
-          rlog('[DownloadService] server returned ${streamedResponse.statusCode} for ${song.id}');
-          return null;
+      // On Android, grab YouTube cookies from the WebView's CookieManager
+      YoutubeExplode yt;
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        try {
+          final cookies = await _ytChannel.invokeMethod<String>('getYouTubeCookies') ?? '';
+          yt = cookies.isNotEmpty
+              ? YoutubeExplode(httpClient: _CookieHttpClient(cookies))
+              : YoutubeExplode();
+        } catch (e) {
+          rlog('[DownloadService] could not get WebView cookies: $e');
+          yt = YoutubeExplode();
         }
+      } else {
+        yt = YoutubeExplode();
+      }
 
-        final contentLength = streamedResponse.contentLength;
+      try {
+        final manifest = await yt.videos.streamsClient.getManifest(
+          song.id,
+          ytClients: [YoutubeApiClient.android, YoutubeApiClient.ios],
+        );
+        final streamInfo = manifest.audioOnly.withHighestBitrate();
+        final totalSize = streamInfo.size.totalBytes;
         int received = 0;
 
+        final stream = yt.videos.streamsClient.get(streamInfo);
         final output = file.openWrite();
-        await for (final chunk in streamedResponse.stream) {
+        await for (final chunk in stream) {
           output.add(chunk);
           received += chunk.length;
-          if (contentLength != null && contentLength > 0) {
-            onProgress?.call(received, contentLength);
-          }
+          onProgress?.call(received, totalSize);
         }
         await output.close();
       } finally {
-        client.close();
+        yt.close();
       }
 
       await _saveMeta(song, file.path);
@@ -95,13 +122,12 @@ class DownloadService {
   Future<void> _saveMeta(Song song, String localPath) async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_metaKey);
-    final list = raw != null ? List<Map<String, dynamic>>.from(jsonDecode(raw)) : <Map<String, dynamic>>[];
+    final list = raw != null
+        ? List<Map<String, dynamic>>.from(jsonDecode(raw))
+        : <Map<String, dynamic>>[];
     list.removeWhere((e) => e['id'] == song.id);
-    
-    // Create a JSON-serializable map from the Song object
     final songJson = song.toJson();
     songJson['audioUrl'] = localPath;
-    
     list.insert(0, songJson);
     await prefs.setString(_metaKey, jsonEncode(list));
   }
