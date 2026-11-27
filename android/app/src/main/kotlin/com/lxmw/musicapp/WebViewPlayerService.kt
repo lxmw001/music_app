@@ -223,6 +223,11 @@ class WebViewPlayerService : Service() {
         fun onEvent(json: String) {
             MainActivity.forwardWebEvent(this@WebViewPlayerService, json)
         }
+
+        @JavascriptInterface
+        fun onDownloadChunk(json: String) {
+            MainActivity.forwardDownloadChunk(this@WebViewPlayerService, json)
+        }
     }
 
     override fun onDestroy() {
