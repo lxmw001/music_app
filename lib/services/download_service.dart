@@ -2,7 +2,6 @@ import "package:music_app/utils/logger.dart";
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
@@ -56,12 +55,10 @@ class DownloadService {
 
       final downloadId = song.id;
       final completer = Completer<String?>();
-      final output = file.openWrite();
       int received = 0;
       int total = 0;
-      bool started = false;
 
-      // Listen for chunks from the WebView JS bridge
+      // Listen for progress/done/error events from the native download
       _downloadChannel.setMethodCallHandler((call) async {
         if (call.method != 'onDownloadChunk') return;
         try {
@@ -70,28 +67,20 @@ class DownloadService {
           if (msg['id'] != downloadId) return;
 
           if (msg['error'] != null) {
-            await output.close();
             if (await file.exists()) await file.delete();
             completer.completeError(msg['error'].toString());
             return;
           }
-
           if (msg['started'] == true) {
-            started = true;
             total = (msg['total'] as int?) ?? 0;
             return;
           }
-
-          if (msg['chunk'] != null) {
-            final bytes = base64Decode(msg['chunk'] as String);
-            output.add(bytes);
-            received = (msg['received'] as int?) ?? received + bytes.length;
+          if (msg['received'] != null) {
+            received = msg['received'] as int;
             if (total > 0) onProgress?.call(received, total);
             return;
           }
-
           if (msg['done'] == true) {
-            await output.close();
             if (!await file.exists() || await file.length() < 1024) {
               completer.complete(null);
             } else {
@@ -104,17 +93,16 @@ class DownloadService {
         }
       });
 
-      // Trigger download in WebView
+      // Trigger native download — passes destPath so Kotlin writes directly
       await _downloadChannel.invokeMethod('downloadAudio', {
         'videoId': song.id,
-        'downloadId': downloadId,
+        'destPath': file.path,
       });
 
       // Wait up to 10 minutes
       return await completer.future.timeout(
         const Duration(minutes: 10),
         onTimeout: () {
-          output.close();
           file.delete().ignore();
           return null;
         },

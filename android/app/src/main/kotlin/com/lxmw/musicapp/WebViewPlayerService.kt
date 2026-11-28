@@ -49,6 +49,13 @@ class WebViewPlayerService : Service() {
     private var _webView: WebView? = null
     val webView: WebView? get() = _webView
     private var wakeLock: PowerManager.WakeLock? = null
+    // Last audio stream URL captured from Chromium's requests during playback.
+    // This URL is locked to the device's IP so only Chromium (or native Android
+    // HTTP) can fetch it successfully — not Cloud Run's HTTP client.
+    @Volatile var lastAudioStreamUrl: String? = null
+    private var _lastAudioStreamUrl: String?
+        get() = lastAudioStreamUrl
+        set(v) { lastAudioStreamUrl = v }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -135,7 +142,25 @@ class WebViewPlayerService : Service() {
                 userAgentString = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             }
-            webViewClient = WebViewClient()
+            webViewClient = object : WebViewClient() {
+                // Intercept googlevideo requests to capture the audio stream URL
+                // for downloads. The URL is IP-locked to this device — we grab it
+                // during normal playback and reuse it for the download fetch.
+                override fun shouldInterceptRequest(
+                    view: WebView?,
+                    request: android.webkit.WebResourceRequest?
+                ): android.webkit.WebResourceResponse? {
+                    val url = request?.url?.toString() ?: return null
+                    if (url.contains("googlevideo.com") &&
+                        url.contains("mime=audio") &&
+                        !url.contains("range=")) {
+                        // Capture the audio URL — this is the device-IP-locked URL
+                        // that Chromium can fetch but plain HTTP clients cannot.
+                        _lastAudioStreamUrl = url
+                    }
+                    return null // let Chromium handle normally
+                }
+            }
             webChromeClient = WebChromeClient()
             addJavascriptInterface(JsBridge(), "AndroidBridge")
         }
@@ -215,6 +240,60 @@ class WebViewPlayerService : Service() {
     fun releaseWakeLock() {
         if (wakeLock?.isHeld == true) wakeLock?.release()
         wakeLock = null
+    }
+
+    /**
+     * Download audio for [videoId] natively using the captured stream URL.
+     * HttpURLConnection uses Android's native network stack — no CORS, handles
+     * the device-IP-locked rqh=1 URLs that plain HTTP clients cannot fetch.
+     * Sends progress via AndroidBridge.onDownloadChunk JSON events.
+     */
+    fun downloadAudioNative(videoId: String, destPath: String) {
+        val streamUrl = lastAudioStreamUrl
+        if (streamUrl == null) {
+            MainActivity.forwardDownloadChunk(this,
+                """{"id":"$videoId","error":"no stream url captured — play the song first"}""")
+            return
+        }
+
+        Thread {
+            try {
+                val url = java.net.URL(streamUrl)
+                val conn = url.openConnection() as java.net.HttpURLConnection
+                conn.setRequestProperty("User-Agent",
+                    "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
+                // Forward WebView cookies so the request is authenticated
+                val cookies = android.webkit.CookieManager.getInstance()
+                    .getCookie("https://www.youtube.com") ?: ""
+                if (cookies.isNotEmpty()) conn.setRequestProperty("Cookie", cookies)
+                conn.connect()
+
+                val total = conn.contentLengthLong
+                MainActivity.forwardDownloadChunk(this,
+                    """{"id":"$videoId","total":$total,"started":true}""")
+
+                val file = java.io.File(destPath)
+                file.parentFile?.mkdirs()
+                var received = 0L
+                val buf = ByteArray(64 * 1024)
+                conn.inputStream.use { input ->
+                    java.io.FileOutputStream(file).use { output ->
+                        var n: Int
+                        while (input.read(buf).also { n = it } != -1) {
+                            output.write(buf, 0, n)
+                            received += n
+                            MainActivity.forwardDownloadChunk(this,
+                                """{"id":"$videoId","received":$received}""")
+                        }
+                    }
+                }
+                MainActivity.forwardDownloadChunk(this,
+                    """{"id":"$videoId","done":true}""")
+            } catch (e: Exception) {
+                MainActivity.forwardDownloadChunk(this,
+                    """{"id":"$videoId","error":"${e.message?.replace("\"","'")}"}""")
+            }
+        }.start()
     }
 
     // Events from JS land here — forwarded to MainActivity's channel if alive

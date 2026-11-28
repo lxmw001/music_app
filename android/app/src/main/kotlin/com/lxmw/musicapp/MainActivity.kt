@@ -87,9 +87,14 @@ class MainActivity : AudioServiceActivity() {
             when (call.method) {
                 "downloadAudio" -> {
                     val videoId = call.argument<String>("videoId") ?: ""
-                    val downloadId = call.argument<String>("downloadId") ?: videoId
-                    val js = "window.__download(\"$videoId\", \"$downloadId\")"
-                    WebViewPlayerService.instance?.sendCommand(js)
+                    val destPath = call.argument<String>("destPath") ?: ""
+                    val svc = WebViewPlayerService.instance
+                    if (svc != null && destPath.isNotEmpty()) {
+                        svc.downloadAudioNative(videoId, destPath)
+                    } else {
+                        result.error("NOT_READY", "Service not running or missing destPath", null)
+                        return@setMethodCallHandler
+                    }
                     result.success(null)
                 }
                 else -> result.notImplemented()
