@@ -151,10 +151,20 @@ class WebViewPlayerService : Service() {
                     request: android.webkit.WebResourceRequest?
                 ): android.webkit.WebResourceResponse? {
                     val url = request?.url?.toString() ?: return null
-                    if (url.contains("googlevideo.com")) {
-                        android.util.Log.d("DownloadService", "googlevideo request: ${url.take(150)}")
-                        if (url.contains("mime=audio") && !url.contains("range=")) {
-                            android.util.Log.d("DownloadService", "Captured audio stream URL")
+                    if (url.contains("googlevideo.com") && url.contains("videoplayback")) {
+                        // Log the full URL to find the right pattern
+                        android.util.Log.d("DownloadService", "googlevideo FULL: $url")
+                        // Capture: prefer audio-only (mime=audio or itag for audio-only)
+                        // Audio-only itags: 139,140,141,249,250,251,599,600
+                        val isAudio = url.contains("mime=audio") ||
+                            url.contains("mime%3Daudio") ||
+                            Regex("itag=(139|140|141|249|250|251|599|600)").containsMatchIn(url)
+                        if (isAudio) {
+                            android.util.Log.d("DownloadService", "Captured audio URL (itag match)")
+                            _lastAudioStreamUrl = url
+                        } else if (_lastAudioStreamUrl == null) {
+                            // Fallback: capture any videoplayback URL
+                            android.util.Log.d("DownloadService", "Captured fallback URL")
                             _lastAudioStreamUrl = url
                         }
                     }
