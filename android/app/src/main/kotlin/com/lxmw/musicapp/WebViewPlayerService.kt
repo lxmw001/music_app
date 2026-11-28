@@ -154,8 +154,7 @@ class WebViewPlayerService : Service() {
                     if (url.contains("googlevideo.com") &&
                         url.contains("mime=audio") &&
                         !url.contains("range=")) {
-                        // Capture the audio URL — this is the device-IP-locked URL
-                        // that Chromium can fetch but plain HTTP clients cannot.
+                        android.util.Log.d("DownloadService", "Captured audio stream URL: ${url.take(100)}")
                         _lastAudioStreamUrl = url
                     }
                     return null // let Chromium handle normally
@@ -250,7 +249,9 @@ class WebViewPlayerService : Service() {
      */
     fun downloadAudioNative(videoId: String, destPath: String) {
         val streamUrl = lastAudioStreamUrl
+        android.util.Log.d("DownloadService", "downloadAudioNative: videoId=$videoId streamUrl=${streamUrl?.take(80)}")
         if (streamUrl == null) {
+            android.util.Log.w("DownloadService", "No stream URL captured yet — play song first")
             MainActivity.forwardDownloadChunk(this,
                 """{"id":"$videoId","error":"no stream url captured — play the song first"}""")
             return
@@ -258,15 +259,16 @@ class WebViewPlayerService : Service() {
 
         Thread {
             try {
+                android.util.Log.d("DownloadService", "Starting HTTP download to $destPath")
                 val url = java.net.URL(streamUrl)
                 val conn = url.openConnection() as java.net.HttpURLConnection
                 conn.setRequestProperty("User-Agent",
                     "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
-                // Forward WebView cookies so the request is authenticated
                 val cookies = android.webkit.CookieManager.getInstance()
                     .getCookie("https://www.youtube.com") ?: ""
                 if (cookies.isNotEmpty()) conn.setRequestProperty("Cookie", cookies)
                 conn.connect()
+                android.util.Log.d("DownloadService", "HTTP connected, responseCode=${conn.responseCode}")
 
                 val total = conn.contentLengthLong
                 MainActivity.forwardDownloadChunk(this,
@@ -287,15 +289,16 @@ class WebViewPlayerService : Service() {
                         }
                     }
                 }
+                android.util.Log.d("DownloadService", "Download complete, bytes=$received")
                 MainActivity.forwardDownloadChunk(this,
                     """{"id":"$videoId","done":true}""")
             } catch (e: Exception) {
+                android.util.Log.e("DownloadService", "Download failed: ${e.message}")
                 MainActivity.forwardDownloadChunk(this,
                     """{"id":"$videoId","error":"${e.message?.replace("\"","'")}"}""")
             }
         }.start()
     }
-
     // Events from JS land here — forwarded to MainActivity's channel if alive
     private inner class JsBridge {
         @JavascriptInterface

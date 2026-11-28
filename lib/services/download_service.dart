@@ -58,21 +58,26 @@ class DownloadService {
       int received = 0;
       int total = 0;
 
+      rlog('[DownloadService] starting download for ${song.id} → ${file.path}');
+
       // Listen for progress/done/error events from the native download
       _downloadChannel.setMethodCallHandler((call) async {
         if (call.method != 'onDownloadChunk') return;
         try {
           final raw = call.arguments as String;
           final msg = jsonDecode(raw) as Map<String, dynamic>;
+          rlog('[DownloadService] chunk event: $msg');
           if (msg['id'] != downloadId) return;
 
           if (msg['error'] != null) {
+            rlog('[DownloadService] download error: ${msg['error']}');
             if (await file.exists()) await file.delete();
             completer.completeError(msg['error'].toString());
             return;
           }
           if (msg['started'] == true) {
             total = (msg['total'] as int?) ?? 0;
+            rlog('[DownloadService] download started, total=$total');
             return;
           }
           if (msg['received'] != null) {
@@ -81,7 +86,9 @@ class DownloadService {
             return;
           }
           if (msg['done'] == true) {
-            if (!await file.exists() || await file.length() < 1024) {
+            final size = await file.exists() ? await file.length() : 0;
+            rlog('[DownloadService] download done, file size=$size');
+            if (size < 1024) {
               completer.complete(null);
             } else {
               await _saveMeta(song, file.path);
@@ -94,10 +101,12 @@ class DownloadService {
       });
 
       // Trigger native download — passes destPath so Kotlin writes directly
+      rlog('[DownloadService] invoking downloadAudio videoId=${song.id}');
       await _downloadChannel.invokeMethod('downloadAudio', {
         'videoId': song.id,
         'destPath': file.path,
       });
+      rlog('[DownloadService] downloadAudio invoked, waiting for completion');
 
       // Wait up to 10 minutes
       return await completer.future.timeout(
