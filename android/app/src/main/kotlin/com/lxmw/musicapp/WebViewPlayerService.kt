@@ -151,13 +151,14 @@ class WebViewPlayerService : Service() {
                     request: android.webkit.WebResourceRequest?
                 ): android.webkit.WebResourceResponse? {
                     val url = request?.url?.toString() ?: return null
-                    if (url.contains("googlevideo.com") &&
-                        url.contains("mime=audio") &&
-                        !url.contains("range=")) {
-                        android.util.Log.d("DownloadService", "Captured audio stream URL: ${url.take(100)}")
-                        _lastAudioStreamUrl = url
+                    if (url.contains("googlevideo.com")) {
+                        android.util.Log.d("DownloadService", "googlevideo request: ${url.take(150)}")
+                        if (url.contains("mime=audio") && !url.contains("range=")) {
+                            android.util.Log.d("DownloadService", "Captured audio stream URL")
+                            _lastAudioStreamUrl = url
+                        }
                     }
-                    return null // let Chromium handle normally
+                    return null
                 }
             }
             webChromeClient = WebChromeClient()
