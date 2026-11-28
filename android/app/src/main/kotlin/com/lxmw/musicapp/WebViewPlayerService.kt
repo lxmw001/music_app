@@ -270,16 +270,33 @@ class WebViewPlayerService : Service() {
 
         Thread {
             try {
+                // Strip MSE segment params (sq=, range=, rbuf=) so we get the full file
+                val cleanUrl = streamUrl
+                    .replace(Regex("[&?]sq=\\d+"), "")
+                    .replace(Regex("[&?]range=\\d+-\\d+"), "")
+                    .replace(Regex("[&?]rbuf=\\d+"), "")
+                    .replace(Regex("[&?]rn=\\d+"), "")
+                    .replace(Regex("[&?]clen=\\d+"), "")
+
                 android.util.Log.d("DownloadService", "Starting HTTP download to $destPath")
-                val url = java.net.URL(streamUrl)
+                android.util.Log.d("DownloadService", "Clean URL: ${cleanUrl.take(120)}")
+
+                val url = java.net.URL(cleanUrl)
                 val conn = url.openConnection() as java.net.HttpURLConnection
+                conn.instanceFollowRedirects = true
                 conn.setRequestProperty("User-Agent",
                     "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
                 val cookies = android.webkit.CookieManager.getInstance()
                     .getCookie("https://www.youtube.com") ?: ""
                 if (cookies.isNotEmpty()) conn.setRequestProperty("Cookie", cookies)
                 conn.connect()
-                android.util.Log.d("DownloadService", "HTTP connected, responseCode=${conn.responseCode}")
+                android.util.Log.d("DownloadService", "HTTP connected, responseCode=${conn.responseCode} contentLength=${conn.contentLengthLong}")
+
+                if (conn.responseCode !in 200..206) {
+                    MainActivity.forwardDownloadChunk(this,
+                        """{"id":"$videoId","error":"HTTP ${conn.responseCode}"}""")
+                    return@Thread
+                }
 
                 val total = conn.contentLengthLong
                 MainActivity.forwardDownloadChunk(this,
@@ -295,14 +312,16 @@ class WebViewPlayerService : Service() {
                         while (input.read(buf).also { n = it } != -1) {
                             output.write(buf, 0, n)
                             received += n
-                            MainActivity.forwardDownloadChunk(this,
-                                """{"id":"$videoId","received":$received}""")
+                            if (received % (512 * 1024) == 0L) { // log every 512KB
+                                MainActivity.forwardDownloadChunk(this,
+                                    """{"id":"$videoId","received":$received}""")
+                            }
                         }
                     }
                 }
                 android.util.Log.d("DownloadService", "Download complete, bytes=$received")
-                MainActivity.forwardDownloadChunk(this,
-                    """{"id":"$videoId","done":true}""")
+                MainActivity.forwardDownloadChunk(this, """{"id":"$videoId","received":$received}""")
+                MainActivity.forwardDownloadChunk(this, """{"id":"$videoId","done":true}""")
             } catch (e: Exception) {
                 android.util.Log.e("DownloadService", "Download failed: ${e.message}")
                 MainActivity.forwardDownloadChunk(this,
