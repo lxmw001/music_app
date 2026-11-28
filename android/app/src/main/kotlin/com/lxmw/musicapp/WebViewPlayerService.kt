@@ -291,6 +291,10 @@ class WebViewPlayerService : Service() {
                 if (cookies.isNotEmpty()) conn.setRequestProperty("Cookie", cookies)
                 conn.connect()
                 android.util.Log.d("DownloadService", "HTTP connected, responseCode=${conn.responseCode} contentLength=${conn.contentLengthLong}")
+                // Log response headers for debugging
+                conn.headerFields.entries.take(10).forEach { (k, v) ->
+                    android.util.Log.d("DownloadService", "Header: $k = $v")
+                }
 
                 if (conn.responseCode !in 200..206) {
                     MainActivity.forwardDownloadChunk(this,
@@ -307,12 +311,23 @@ class WebViewPlayerService : Service() {
                 var received = 0L
                 val buf = ByteArray(64 * 1024)
                 conn.inputStream.use { input ->
+                    // Read first 200 bytes to log if download looks wrong
+                    val preview = ByteArray(200)
+                    val previewRead = input.read(preview)
+                    if (previewRead > 0) {
+                        val previewStr = String(preview, 0, previewRead, Charsets.ISO_8859_1)
+                        android.util.Log.d("DownloadService", "First bytes (${previewRead}): $previewStr")
+                    }
                     java.io.FileOutputStream(file).use { output ->
+                        if (previewRead > 0) {
+                            output.write(preview, 0, previewRead)
+                            received += previewRead
+                        }
                         var n: Int
                         while (input.read(buf).also { n = it } != -1) {
                             output.write(buf, 0, n)
                             received += n
-                            if (received % (512 * 1024) == 0L) { // log every 512KB
+                            if (received % (512 * 1024) == 0L) {
                                 MainActivity.forwardDownloadChunk(this,
                                     """{"id":"$videoId","received":$received}""")
                             }
