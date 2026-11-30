@@ -1,32 +1,16 @@
 import "package:music_app/utils/logger.dart";
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 import '../models/music_models.dart';
-
-/// YoutubeHttpClient that injects WebView session cookies so youtube_explode_dart
-/// satisfies YouTube's bot check without server-side credentials.
-class _CookieHttpClient extends YoutubeHttpClient {
-  final String _cookies;
-  _CookieHttpClient(this._cookies);
-
-  @override
-  Map<String, String> get headers {
-    final base = Map<String, String>.from(super.headers);
-    final existing = base['cookie'] ?? '';
-    base['cookie'] = existing.isNotEmpty ? '$existing; $_cookies' : _cookies;
-    return base;
-  }
-}
 
 class DownloadService {
   static const _metaKey = 'downloaded_songs';
-  static const _ytChannel = MethodChannel('com.lxmw.musicapp/youtube_surface');
+  static const _downloadChannel = MethodChannel('com.lxmw.musicapp/youtube_download');
 
   Future<String?> getDownloadedPath(Song song) async {
     final file = await _localFile(song);
@@ -39,7 +23,7 @@ class DownloadService {
     if (raw == null) return null;
     final list = List<Map<String, dynamic>>.from(jsonDecode(raw));
     final entry = list.cast<Map<String, dynamic>?>().firstWhere(
-      (e) => e!['id'] == videoId, orElse: () => null);
+        (e) => e!['id'] == videoId, orElse: () => null);
     if (entry == null) return null;
     final path = entry['audioUrl'] as String?;
     if (path == null) return null;
@@ -51,81 +35,81 @@ class DownloadService {
     return path;
   }
 
-  /// Downloads audio using youtube_explode_dart with the androidVr client.
-  ///
-  /// androidVr returns plain MP4 URLs (not SABR/UMP protocol used by web
-  /// embedded clients). WebView session cookies are injected to satisfy the
-  /// bot check on the device IP.
+  /// Downloads audio via the native OkHttp download in WebViewPlayerService.
+  /// OkHttp uses Android's HTTP/3 stack — same path as Chromium — which
+  /// handles rqh=1 IP-locked URLs that HTTP/1.1 clients cannot fetch.
   Future<String?> downloadSong(Song song, {void Function(int, int)? onProgress}) async {
+    if (defaultTargetPlatform != TargetPlatform.android) {
+      rlog('[DownloadService] non-Android not supported');
+      return null;
+    }
+
     try {
       final file = await _localFile(song);
       if (await file.exists() && await file.length() >= 1024) return file.path;
 
-      rlog('[DownloadService] downloading ${song.id}');
+      rlog('[DownloadService] starting download for ${song.id} → ${file.path}');
 
-      YoutubeExplode yt;
-      if (defaultTargetPlatform == TargetPlatform.android) {
+      final completer = Completer<String?>();
+      int received = 0;
+      int total = 0;
+
+      _downloadChannel.setMethodCallHandler((call) async {
+        if (call.method != 'onDownloadChunk') return;
         try {
-          final cookies = await _ytChannel.invokeMethod<String>('getYouTubeCookies') ?? '';
-          rlog('[DownloadService] cookies length=${cookies.length}');
-          yt = cookies.isNotEmpty
-              ? YoutubeExplode(httpClient: _CookieHttpClient(cookies))
-              : YoutubeExplode();
-        } catch (e) {
-          rlog('[DownloadService] could not get cookies: $e');
-          yt = YoutubeExplode();
-        }
-      } else {
-        yt = YoutubeExplode();
-      }
+          final raw = call.arguments as String;
+          final msg = jsonDecode(raw) as Map<String, dynamic>;
+          if (msg['id'] != song.id) return;
 
-      try {
-        rlog('[DownloadService] fetching manifest with androidVr client');
-        final manifest = await yt.videos.streamsClient.getManifest(
-          song.id,
-          ytClients: [
-            YoutubeApiClient.androidVr, // plain MP4, no SABR/UMP
-            YoutubeApiClient.ios,
-          ],
-        );
-
-        final streams = manifest.audioOnly;
-        rlog('[DownloadService] audio streams: ${streams.length}');
-        if (streams.isEmpty) {
-          rlog('[DownloadService] no audio streams found');
-          return null;
-        }
-
-        final streamInfo = streams.withHighestBitrate();
-        final totalSize = streamInfo.size.totalBytes;
-        rlog('[DownloadService] stream url: ${streamInfo.url.toString().substring(0, 80)}');
-        rlog('[DownloadService] total size: $totalSize');
-
-        int received = 0;
-        final stream = yt.videos.streamsClient.get(streamInfo);
-        final output = file.openWrite();
-        try {
-          await for (final chunk in stream) {
-            output.add(chunk);
-            received += chunk.length;
-            onProgress?.call(received, totalSize);
+          if (msg['error'] != null) {
+            rlog('[DownloadService] error: ${msg['error']}');
+            if (await file.exists()) await file.delete();
+            if (!completer.isCompleted) completer.completeError(msg['error'].toString());
+            return;
+          }
+          if (msg['started'] == true) {
+            total = (msg['total'] as int?) ?? 0;
+            rlog('[DownloadService] started, total=$total');
+            return;
+          }
+          if (msg['received'] != null) {
+            received = msg['received'] as int;
+            if (total > 0) onProgress?.call(received, total);
+            return;
+          }
+          if (msg['done'] == true) {
+            final size = await file.exists() ? await file.length() : 0;
+            rlog('[DownloadService] done, file size=$size');
+            if (size < 1024) {
+              if (!completer.isCompleted) completer.complete(null);
+            } else {
+              await _saveMeta(song, file.path);
+              if (!completer.isCompleted) completer.complete(file.path);
+            }
           }
         } catch (e) {
-          await output.close();
-          if (await file.exists()) await file.delete();
-          rethrow;
+          rlog('[DownloadService] chunk parse error: $e');
         }
-        await output.close();
-        rlog('[DownloadService] download complete, bytes=$received');
-      } finally {
-        yt.close();
-      }
+      });
 
-      await _saveMeta(song, file.path);
-      return file.path;
+      rlog('[DownloadService] invoking downloadAudio');
+      await _downloadChannel.invokeMethod('downloadAudio', {
+        'videoId': song.id,
+        'destPath': file.path,
+      });
+
+      return await completer.future.timeout(
+        const Duration(minutes: 10),
+        onTimeout: () {
+          file.delete().ignore();
+          return null;
+        },
+      );
     } catch (e) {
       rlog('[DownloadService] downloadSong error for ${song.id}: $e');
       return null;
+    } finally {
+      _downloadChannel.setMethodCallHandler(null);
     }
   }
 
