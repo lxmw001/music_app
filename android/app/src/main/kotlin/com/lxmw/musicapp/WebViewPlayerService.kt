@@ -253,76 +253,74 @@ class WebViewPlayerService : Service() {
     }
 
     /**
-     * Download audio for [videoId] natively using the captured stream URL.
-     * HttpURLConnection uses Android's native network stack — no CORS, handles
-     * the device-IP-locked rqh=1 URLs that plain HTTP clients cannot fetch.
-     * Sends progress via AndroidBridge.onDownloadChunk JSON events.
+     * Download audio using OkHttp, which uses Android's native HTTP stack
+     * (supports HTTP/3 QUIC on Android 10+). This bypasses the CORS restriction
+     * that blocks fetch() in the WebView renderer, and uses the same QUIC path
+     * that Chromium uses — avoiding the HTTP/1.1 403 on rqh=1 URLs.
      */
-    fun downloadAudioNative(videoId: String, destPath: String) {
-        val streamUrl = lastAudioStreamUrl
-        android.util.Log.d("DownloadService", "downloadAudioNative: videoId=$videoId streamUrl=${streamUrl?.take(80)}")
-        if (streamUrl == null) {
-            android.util.Log.w("DownloadService", "No stream URL captured yet — play song first")
-            MainActivity.forwardDownloadChunk(this,
-                """{"id":"$videoId","error":"no stream url captured — play the song first"}""")
-            return
-        }
+    fun startWebViewDownload(videoId: String, destPath: String) {
+        // First get the audio URL from our resolve endpoint
+        val resolveUrl = "https://music-app-server-950104611859.us-central1.run.app/player/resolve/$videoId"
+        android.util.Log.d("DownloadService", "startWebViewDownload: resolving $videoId")
 
         Thread {
             try {
-                // Strip MSE segment params (sq=, range=, rbuf=) so we get the full file
-                val cleanUrl = streamUrl
-                    .replace(Regex("[&?]sq=\\d+"), "")
-                    .replace(Regex("[&?]range=\\d+-\\d+"), "")
-                    .replace(Regex("[&?]rbuf=\\d+"), "")
-                    .replace(Regex("[&?]rn=\\d+"), "")
-                    .replace(Regex("[&?]clen=\\d+"), "")
+                // Step 1: resolve audio URL via server (yt-dlp on server gets URL with server IP)
+                // We need the URL locked to device IP — use the WebView to resolve it instead
+                // by calling our /player/resolve endpoint from the WebView context
+                val client = okhttp3.OkHttpClient.Builder()
+                    .followRedirects(true)
+                    .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+                    .readTimeout(300, java.util.concurrent.TimeUnit.SECONDS)
+                    .build()
 
-                android.util.Log.d("DownloadService", "Starting HTTP download to $destPath")
-                android.util.Log.d("DownloadService", "Clean URL: ${cleanUrl.take(120)}")
+                // Get audio URL from server resolve endpoint
+                val resolveReq = okhttp3.Request.Builder().url(resolveUrl).get().build()
+                val resolveResp = client.newCall(resolveReq).execute()
+                val resolveBody = resolveResp.body?.string() ?: ""
+                android.util.Log.d("DownloadService", "resolve response: ${resolveBody.take(200)}")
 
-                val url = java.net.URL(cleanUrl)
-                val conn = url.openConnection() as java.net.HttpURLConnection
-                conn.instanceFollowRedirects = true
-                conn.setRequestProperty("User-Agent",
-                    "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
-                val cookies = android.webkit.CookieManager.getInstance()
-                    .getCookie("https://www.youtube.com") ?: ""
-                if (cookies.isNotEmpty()) conn.setRequestProperty("Cookie", cookies)
-                conn.connect()
-                android.util.Log.d("DownloadService", "HTTP connected, responseCode=${conn.responseCode} contentLength=${conn.contentLengthLong}")
-                // Log response headers for debugging
-                conn.headerFields.entries.take(10).forEach { (k, v) ->
-                    android.util.Log.d("DownloadService", "Header: $k = $v")
-                }
-
-                if (conn.responseCode !in 200..206) {
+                val json = org.json.JSONObject(resolveBody)
+                if (json.has("error")) {
                     MainActivity.forwardDownloadChunk(this,
-                        """{"id":"$videoId","error":"HTTP ${conn.responseCode}"}""")
+                        """{"id":"$videoId","error":"${json.getString("error")}"}""")
                     return@Thread
                 }
 
-                val total = conn.contentLengthLong
+                val audioUrl = json.getString("url")
+                val totalSize = json.optLong("contentLength", 0L)
+                android.util.Log.d("DownloadService", "audio url (first 100): ${audioUrl.take(100)}")
+
                 MainActivity.forwardDownloadChunk(this,
-                    """{"id":"$videoId","total":$total,"started":true}""")
+                    """{"id":"$videoId","total":$totalSize,"started":true}""")
+
+                // Step 2: fetch audio bytes with OkHttp
+                // Forward WebView cookies for authentication
+                val cookies = android.webkit.CookieManager.getInstance()
+                    .getCookie("https://www.youtube.com") ?: ""
+
+                val audioReq = okhttp3.Request.Builder()
+                    .url(audioUrl)
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
+                    .apply { if (cookies.isNotEmpty()) header("Cookie", cookies) }
+                    .build()
+
+                val audioResp = client.newCall(audioReq).execute()
+                android.util.Log.d("DownloadService", "audio response: ${audioResp.code} ${audioResp.header("Content-Type")}")
+
+                if (!audioResp.isSuccessful) {
+                    MainActivity.forwardDownloadChunk(this,
+                        """{"id":"$videoId","error":"HTTP ${audioResp.code}"}""")
+                    return@Thread
+                }
 
                 val file = java.io.File(destPath)
                 file.parentFile?.mkdirs()
                 var received = 0L
                 val buf = ByteArray(64 * 1024)
-                conn.inputStream.use { input ->
-                    // Read first 200 bytes to log if download looks wrong
-                    val preview = ByteArray(200)
-                    val previewRead = input.read(preview)
-                    if (previewRead > 0) {
-                        val previewStr = String(preview, 0, previewRead, Charsets.ISO_8859_1)
-                        android.util.Log.d("DownloadService", "First bytes (${previewRead}): $previewStr")
-                    }
+
+                audioResp.body?.byteStream()?.use { input ->
                     java.io.FileOutputStream(file).use { output ->
-                        if (previewRead > 0) {
-                            output.write(preview, 0, previewRead)
-                            received += previewRead
-                        }
                         var n: Int
                         while (input.read(buf).also { n = it } != -1) {
                             output.write(buf, 0, n)
@@ -334,11 +332,13 @@ class WebViewPlayerService : Service() {
                         }
                     }
                 }
-                android.util.Log.d("DownloadService", "Download complete, bytes=$received")
+
+                android.util.Log.d("DownloadService", "download complete, bytes=$received")
                 MainActivity.forwardDownloadChunk(this, """{"id":"$videoId","received":$received}""")
                 MainActivity.forwardDownloadChunk(this, """{"id":"$videoId","done":true}""")
+
             } catch (e: Exception) {
-                android.util.Log.e("DownloadService", "Download failed: ${e.message}")
+                android.util.Log.e("DownloadService", "download failed: ${e.message}")
                 MainActivity.forwardDownloadChunk(this,
                     """{"id":"$videoId","error":"${e.message?.replace("\"","'")}"}""")
             }

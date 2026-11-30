@@ -90,7 +90,7 @@ class MainActivity : AudioServiceActivity() {
                     val destPath = call.argument<String>("destPath") ?: ""
                     val svc = WebViewPlayerService.instance
                     if (svc != null && destPath.isNotEmpty()) {
-                        svc.downloadAudioNative(videoId, destPath)
+                        svc.startWebViewDownload(videoId, destPath)
                     } else {
                         result.error("NOT_READY", "Service not running or missing destPath", null)
                         return@setMethodCallHandler
