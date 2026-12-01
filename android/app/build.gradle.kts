@@ -33,7 +33,7 @@ android {
 
     defaultConfig {
         applicationId = "com.lxmw.musicapp"
-        minSdk = 23  // DO NOT CHANGE — Firebase Auth requires API 23+
+        minSdk = 23  // hardcoded — flutter.minSdkVersion resolves to 21 in CI; Firebase Auth requires API 23+
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
@@ -55,8 +55,4 @@ android {
 
 flutter {
     source = "../.."
-}
-
-dependencies {
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

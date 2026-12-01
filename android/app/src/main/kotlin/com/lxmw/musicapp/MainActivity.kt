@@ -19,7 +19,6 @@ class MainActivity : AudioServiceActivity() {
 
     companion object {
         @Volatile private var eventChannel: MethodChannel? = null
-        @Volatile private var downloadChannel: MethodChannel? = null
 
         fun forwardWebEvent(context: Context, json: String) {
             val ch = eventChannel ?: return
@@ -28,15 +27,7 @@ class MainActivity : AudioServiceActivity() {
             }
         }
 
-        fun forwardDownloadChunk(context: Context, json: String) {
-            val ch = downloadChannel ?: return
-            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                ch.invokeMethod("onDownloadChunk", json)
-            }
-        }
-
         fun setEventChannel(ch: MethodChannel?) { eventChannel = ch }
-        fun setDownloadChannel(ch: MethodChannel?) { downloadChannel = ch }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -75,31 +66,10 @@ class MainActivity : AudioServiceActivity() {
                 } else result.notImplemented()
             }
 
-        // === YouTube Surface ===
+        // === YouTube Surface (playback control) ===
         val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.lxmw.musicapp/youtube_surface")
         youtubeChannel = ch
         setEventChannel(ch)
-
-        // === YouTube Download ===
-        val dlCh = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.lxmw.musicapp/youtube_download")
-        setDownloadChannel(dlCh)
-        dlCh.setMethodCallHandler { call, result ->
-            when (call.method) {
-                "downloadAudio" -> {
-                    val videoId = call.argument<String>("videoId") ?: ""
-                    val destPath = call.argument<String>("destPath") ?: ""
-                    val svc = WebViewPlayerService.instance
-                    if (svc != null && destPath.isNotEmpty()) {
-                        svc.startWebViewDownload(videoId, destPath)
-                    } else {
-                        result.error("NOT_READY", "Service not running or missing destPath", null)
-                        return@setMethodCallHandler
-                    }
-                    result.success(null)
-                }
-                else -> result.notImplemented()
-            }
-        }
 
         ch.setMethodCallHandler { call, result ->
             when (call.method) {
@@ -136,14 +106,6 @@ class MainActivity : AudioServiceActivity() {
                 "releaseWakeLock" -> {
                     WebViewPlayerService.instance?.releaseWakeLock()
                     result.success(null)
-                }
-                "getYouTubeCookies" -> {
-                    // Returns the Cookie header string for youtube.com from the
-                    // WebView's CookieManager — used by DownloadService to pass
-                    // auth cookies to youtube_explode_dart on the device side.
-                    val cookies = android.webkit.CookieManager.getInstance()
-                        .getCookie("https://www.youtube.com") ?: ""
-                    result.success(cookies)
                 }
                 else -> result.notImplemented()
             }
@@ -210,7 +172,6 @@ class MainActivity : AudioServiceActivity() {
     override fun onResume() {
         super.onResume()
         setEventChannel(youtubeChannel)
-        setDownloadChannel(youtubeChannel) // reuse same channel reference update
         WebViewPlayerService.instance?.webView?.resumeTimers()
     }
 

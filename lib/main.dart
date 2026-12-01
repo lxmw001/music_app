@@ -88,7 +88,6 @@ void main() async {
             final a = auth ?? AuthProvider();
             final impl = musicPlayer as MusicPlayerProviderImpl;
             impl.setAuthProvider(a);
-            a.setYouTubeService(impl.youtubeService);
             return a;
           },
         ),

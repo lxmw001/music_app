@@ -11,8 +11,6 @@ import 'audio_cache_service.dart';
 import 'download_service.dart';
 import 'music_server_service.dart';
 import 'stream_url_cache.dart';
-import 'auth_http_client.dart';
-import 'youtube_cookie_auth.dart';
 
 class YouTubeRateLimitException implements Exception {
   const YouTubeRateLimitException();
@@ -27,16 +25,6 @@ abstract class YoutubeGateway {
   Future<({String playlistTitle, List<Video> videos})> getPlaylistVideos(String playlistId);
 }
 
-class _AuthenticatedYoutubeHttpClient extends YoutubeHttpClient {
-  final String cookieHeader;
-  _AuthenticatedYoutubeHttpClient(this.cookieHeader, [http.Client? inner]) : super(inner);
-  @override
-  Map<String, String> get headers => {
-    ...YoutubeHttpClient.defaultHeaders,
-    'cookie': cookieHeader,
-  };
-}
-
 class YoutubeExplodeGateway implements YoutubeGateway {
   late YoutubeExplode _yt;
   late YoutubeHttpClient _ytHttpClient;
@@ -46,26 +34,6 @@ class YoutubeExplodeGateway implements YoutubeGateway {
   YoutubeExplodeGateway({YoutubeExplode? yt}) {
     _ytHttpClient = YoutubeHttpClient();
     _yt = yt ?? YoutubeExplode(httpClient: _ytHttpClient);
-  }
-
-  void applyOAuthToken(String accessToken) {
-    final old = _yt;
-    _ytHttpClient = YoutubeHttpClient(AuthHttpClient({'Authorization': 'Bearer $accessToken'}));
-    _yt = YoutubeExplode(httpClient: _ytHttpClient);
-    try { old.close(); } catch (_) {}
-  }
-
-  Future<void> applyAuthCookies() async {
-    final cookieHeader = await YoutubeCookieAuth.loadCookieHeader();
-    final old = _yt;
-    if (cookieHeader != null) {
-      _ytHttpClient = _AuthenticatedYoutubeHttpClient(cookieHeader);
-      _yt = YoutubeExplode(httpClient: _ytHttpClient);
-    } else {
-      _ytHttpClient = YoutubeHttpClient();
-      _yt = YoutubeExplode(httpClient: _ytHttpClient);
-    }
-    try { old.close(); } catch (_) {}
   }
 
   @override
@@ -243,32 +211,12 @@ class YouTubeService {
         _gemini = gemini ?? GeminiService(),
         _server = server ?? MusicServerService() {
     _downloadService = downloadService ?? DownloadService();
-    if (_gateway is YoutubeExplodeGateway) {
-      _initFuture = (_gateway as YoutubeExplodeGateway).applyAuthCookies();
-    }
   }
 
   /// The YoutubeHttpClient used internally — reuse for stream playback so that
   /// rqh=1 URLs are fetched with the same session that generated them.
   YoutubeHttpClient? get ytHttpClient =>
       _gateway is YoutubeExplodeGateway ? (_gateway as YoutubeExplodeGateway).ytHttpClient : null;
-
-  Future<void>? _initFuture;
-
-  Future<void> _awaitInit() async {
-    if (_initFuture != null) {
-      await _initFuture;
-      _initFuture = null;
-    }
-  }
-
-  Future<void> reloadAuthCookies() async {
-    if (_gateway is YoutubeExplodeGateway) {
-      _initFuture = (_gateway as YoutubeExplodeGateway).applyAuthCookies();
-      await _initFuture;
-      _initFuture = null;
-    }
-  }
 
   Future<MusicSearchResult> searchSongs(String query, {bool force = false}) =>
       safeCall(() async {
@@ -282,12 +230,11 @@ class YouTubeService {
           if (v.duration != null && v.duration!.inMinutes > 15) type = SongType.mix;
           return _videoToSong(v, type: type);
         }).toList());
-        
+
         return MusicSearchResult(songs: songs);
       }, const MusicSearchResult(), tag: 'YouTubeService.searchSongs');
 
   Future<String> getAudioUrl(String videoId) async {
-    await _awaitInit();
     try {
       return await _gateway.getAudioUrl(videoId);
     } on YouTubeRateLimitException {
@@ -302,7 +249,6 @@ class YouTubeService {
   /// youtube_explode_dart's own HTTP client — the only method that correctly
   /// handles rqh=1/svpuc=1 signed URLs.
   Future<({AudioStreamInfo info, Stream<List<int>> Function(int start) stream})?> getAudioStreamInfo(String videoId) async {
-    await _awaitInit();
     if (_gateway is! YoutubeExplodeGateway) return null;
     final gw = _gateway as YoutubeExplodeGateway;
     try {
@@ -402,7 +348,6 @@ class YouTubeService {
   }
 
   Future<String> getPlayableAudioPath(String videoId, {String serverId = '', Song? song}) async {
-    await _awaitInit();
     final downloadedPath = await _downloadService.getDownloadedPathById(videoId);
     if (downloadedPath != null) {
       print('[YouTubeService] using downloaded file for $videoId');
@@ -462,6 +407,8 @@ class YouTubeService {
   }
 
   void cacheAudioInBackground(String videoId, String url) {
+    // `yt:` marker URLs are WebView-playback markers, not real stream URLs.
+    if (url.startsWith('yt:')) return;
     _audioCache.cacheFromUrl(videoId, url);
   }
 

@@ -3,8 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
-import '../services/youtube_cookie_auth.dart';
-import '../widgets/youtube_login_webview.dart';
+
 import '../widgets/mesh_gradient.dart';
 import '../widgets/floating_particles.dart';
 
@@ -25,17 +24,6 @@ class _LoginScreenState extends State<LoginScreen> {
     if (!ok || !mounted) {
       setState(() => _busy = false);
       return;
-    }
-    
-    final hasCookies = await YoutubeCookieAuth.hasCookies();
-    if (!hasCookies && mounted) {
-      final ytOk = await Navigator.push<bool>(
-        context,
-        MaterialPageRoute(builder: (_) => const YouTubeLoginWebView()),
-      );
-      if (mounted && ytOk == true) {
-        await auth.reloadYouTubeCookies();
-      }
     }
     if (mounted) Navigator.of(context).pop();
   }

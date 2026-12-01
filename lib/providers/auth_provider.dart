@@ -4,20 +4,12 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/api_service.dart';
-import '../services/youtube_service.dart';
 
 // TODO: Replace with FirebaseAuth.instance.currentUser?.getIdToken() once Firebase is set up
 class AuthProvider extends ChangeNotifier {
   final FirebaseAuth _auth = FirebaseAuth.instance;
   final GoogleSignIn _googleSignIn = GoogleSignIn();
   final ApiService _api = ApiService();
-  YouTubeService? _youtubeService;
-  void setYouTubeService(YouTubeService s) {
-    if (_youtubeService == s) return; // already set, don't reload
-    _youtubeService = s;
-    s.reloadAuthCookies();
-    rlog('[Auth] YouTubeService set');
-  }
 
   User? get user => _auth.currentUser;
   bool get isSignedIn => user != null;
@@ -105,8 +97,6 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<String?> getIdToken() async => user?.getIdToken();
-
-  Future<void> reloadYouTubeCookies() => _youtubeService?.reloadAuthCookies() ?? Future.value();
 
   /// Sync a liked song to the server (fire-and-forget, local state is source of truth)
   void syncLike(String serverId, bool liked) {

@@ -8,7 +8,6 @@ import '../models/music_models.dart';
 import '../models/user_profile.dart';
 import '../models/vibe.dart';
 import '../services/audio_handler.dart';
-import '../services/youtube_service.dart';
 import '../services/play_history_service.dart';
 import '../services/download_service.dart';
 import '../services/youtube_service.dart' show YouTubeService, YouTubeRateLimitException;
@@ -272,7 +271,6 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
       });
 
       _audioHandler.playbackState.listen((state) {
-        debugPrint('[Provider] playbackState received: playing=${state.playing} processing=${state.processingState}');
         if (state.processingState == AudioProcessingState.completed && !_isSwitchingSong && !_isTransitioning) {
           final completedSongId = _currentSong?.id;
           if (completedSongId == _lastCompletedSongId) return;
