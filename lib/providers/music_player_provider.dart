@@ -272,6 +272,7 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
       });
 
       _audioHandler.playbackState.listen((state) {
+        debugPrint('[Provider] playbackState received: playing=${state.playing} processing=${state.processingState}');
         if (state.processingState == AudioProcessingState.completed && !_isSwitchingSong && !_isTransitioning) {
           final completedSongId = _currentSong?.id;
           if (completedSongId == _lastCompletedSongId) return;
