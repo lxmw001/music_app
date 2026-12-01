@@ -38,7 +38,6 @@ abstract class MusicPlayerProvider extends ChangeNotifier {
   List<Vibe> get vibes;
   bool get isTransitioning;
   bool isLoadingAudio(String songId);
-  void prefetchAudioUrls(List<Song> songs);
   bool get isPlaying;
   Duration get currentPosition;
   Duration get totalDuration;
@@ -1206,26 +1205,6 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
     }
   }
   
-  @override
-  void prefetchAudioUrls(List<Song> songs) {
-    for (final song in songs) {
-      if (song.id == _currentSong?.id) continue;
-      if (song.audioUrl.isEmpty && !_loadingAudioIds.contains(song.id)) {
-        _loadingAudioIds.add(song.id);
-        _youtubeService.getPlayableAudioPath(song.id, serverId: song.serverId, song: song).then((url) {
-          if (url.isNotEmpty) song.audioUrl = url;
-          _loadingAudioIds.remove(song.id);
-          notifyListeners();
-        }).catchError((e) {
-          _loadingAudioIds.remove(song.id);
-          if (e is YouTubeRateLimitException) {
-            _isRateLimited = true;
-          }
-          notifyListeners();
-        });
-      }
-    }
-  }
   @override
   Future<void> fetchSuggestions() async {
     _suggestedSongs = [];

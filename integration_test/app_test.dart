@@ -55,7 +55,6 @@ class FakeMusicPlayerProvider extends ChangeNotifier implements MusicPlayerProvi
   @override Song? get currentSong => _song;
   @override bool get isTransitioning => false;
   @override bool isLoadingAudio(String songId) => false;
-  @override void prefetchAudioUrls(List<Song> songs) {}
   @override void reorderQueue(int oldIndex, int newIndex) {}
   @override bool get isPlaying => _playing;
   @override bool get isShuffled => _shuffled;
