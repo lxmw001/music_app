@@ -37,7 +37,7 @@ class FakeYouTubeService extends YouTubeService {
   FakeYouTubeService(this._songs) : super(gateway: FakeYoutubeGateway());
 
   @override
-  Future<MusicSearchResult> searchSongs(String query) async => MusicSearchResult(songs: _songs);
+  Future<MusicSearchResult> searchSongs(String query, {bool force = false}) async => MusicSearchResult(songs: _songs);
 
   @override
   Future<List<Song>> getTrendingMusic() async => _songs;
@@ -53,8 +53,9 @@ class FakeMusicPlayerProvider extends ChangeNotifier implements MusicPlayerProvi
   final List<Song> _queue = [];
 
   @override Song? get currentSong => _song;
+  @override bool get isTransitioning => false;
   @override bool isLoadingAudio(String songId) => false;
-  @override void prefetchAudioUrls(List<Song> songs) {}
+  @override void reorderQueue(int oldIndex, int newIndex) {}
   @override bool get isPlaying => _playing;
   @override bool get isShuffled => _shuffled;
   @override bool get isRepeating => _repeating;

@@ -8,7 +8,6 @@ import '../models/music_models.dart';
 import '../models/user_profile.dart';
 import '../models/vibe.dart';
 import '../services/audio_handler.dart';
-import '../services/youtube_service.dart';
 import '../services/play_history_service.dart';
 import '../services/download_service.dart';
 import '../services/youtube_service.dart' show YouTubeService, YouTubeRateLimitException;
@@ -39,7 +38,6 @@ abstract class MusicPlayerProvider extends ChangeNotifier {
   List<Vibe> get vibes;
   bool get isTransitioning;
   bool isLoadingAudio(String songId);
-  void prefetchAudioUrls(List<Song> songs);
   bool get isPlaying;
   Duration get currentPosition;
   Duration get totalDuration;
@@ -272,7 +270,6 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
       });
 
       _audioHandler.playbackState.listen((state) {
-        debugPrint('[Provider] playbackState received: playing=${state.playing} processing=${state.processingState}');
         if (state.processingState == AudioProcessingState.completed && !_isSwitchingSong && !_isTransitioning) {
           final completedSongId = _currentSong?.id;
           if (completedSongId == _lastCompletedSongId) return;
@@ -1208,26 +1205,6 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
     }
   }
   
-  @override
-  void prefetchAudioUrls(List<Song> songs) {
-    for (final song in songs) {
-      if (song.id == _currentSong?.id) continue;
-      if (song.audioUrl.isEmpty && !_loadingAudioIds.contains(song.id)) {
-        _loadingAudioIds.add(song.id);
-        _youtubeService.getPlayableAudioPath(song.id, serverId: song.serverId, song: song).then((url) {
-          if (url.isNotEmpty) song.audioUrl = url;
-          _loadingAudioIds.remove(song.id);
-          notifyListeners();
-        }).catchError((e) {
-          _loadingAudioIds.remove(song.id);
-          if (e is YouTubeRateLimitException) {
-            _isRateLimited = true;
-          }
-          notifyListeners();
-        });
-      }
-    }
-  }
   @override
   Future<void> fetchSuggestions() async {
     _suggestedSongs = [];
