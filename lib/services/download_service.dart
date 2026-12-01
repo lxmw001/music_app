@@ -9,7 +9,7 @@ import '../models/music_models.dart';
 
 class DownloadService {
   static const _metaKey = 'downloaded_songs';
-  static const _serverBase = 'https://music-app-server-950104611859.us-central1.run.app';
+  static const _streamBase = 'https://backend-late-log-2620.fly.dev/internal/stream';
 
   Future<String?> getDownloadedPath(Song song) async {
     final file = await _localFile(song);
@@ -22,56 +22,69 @@ class DownloadService {
     if (raw == null) return null;
     final list = List<Map<String, dynamic>>.from(jsonDecode(raw));
     final entry = list.cast<Map<String, dynamic>?>().firstWhere(
-      (e) => e!['id'] == videoId, orElse: () => null);
+        (e) => e!['id'] == videoId, orElse: () => null);
     if (entry == null) return null;
     final path = entry['audioUrl'] as String?;
-    if (path == null || !await File(path).exists()) return null;
+    if (path == null) return null;
+    final file = File(path);
+    if (!await file.exists() || await file.length() < 1024) {
+      await _removeMeta(videoId);
+      return null;
+    }
     return path;
   }
 
-  /// Downloads audio for [song] via the server proxy (yt-dlp android client).
-  /// Falls back to nothing on failure — the server resolves the stream URL
-  /// server-side so the Android IP restriction doesn't apply.
+  /// Downloads audio for [song] from the Fly.io yt-dlp proxy.
+  ///
+  /// Fly.io's IP is not flagged by YouTube bot detection (unlike Cloud Run's),
+  /// so the stream resolution + byte proxy works. The /internal/stream endpoint
+  /// requires no auth.
   Future<String?> downloadSong(Song song, {void Function(int, int)? onProgress}) async {
     try {
       final file = await _localFile(song);
-      if (await file.exists()) return file.path;
+      if (await file.exists() && await file.length() >= 1024) return file.path;
 
-      final uri = Uri.parse('$_serverBase/songs/${song.id}/audio-stream');
-      final request = http.Request('GET', uri);
+      rlog('[DownloadService] downloading ${song.id} from Fly proxy');
 
-      // Use an HTTP client with a long timeout — yt-dlp resolution + download
-      // can take 30–60 s for longer tracks.
       final client = http.Client();
       try {
-        final streamedResponse = await client.send(request).timeout(
-          const Duration(minutes: 5),
-        );
+        final response = await client.send(
+          http.Request('GET', Uri.parse('$_streamBase/${song.id}')),
+        ).timeout(const Duration(minutes: 5));
 
-        if (streamedResponse.statusCode != 200 &&
-            streamedResponse.statusCode != 206) {
-          rlog('[DownloadService] server returned ${streamedResponse.statusCode} for ${song.id}');
+        if (response.statusCode != 200) {
+          rlog('[DownloadService] Fly proxy returned ${response.statusCode}');
           return null;
         }
 
-        final contentLength = streamedResponse.contentLength;
+        final contentLength = response.contentLength ?? 0;
         int received = 0;
 
         final output = file.openWrite();
-        await for (final chunk in streamedResponse.stream) {
-          output.add(chunk);
-          received += chunk.length;
-          if (contentLength != null && contentLength > 0) {
-            onProgress?.call(received, contentLength);
+        try {
+          await for (final chunk in response.stream) {
+            output.add(chunk);
+            received += chunk.length;
+            if (contentLength > 0) onProgress?.call(received, contentLength);
           }
+        } catch (e) {
+          await output.close();
+          if (await file.exists()) await file.delete();
+          rethrow;
         }
         await output.close();
+
+        rlog('[DownloadService] download complete, bytes=$received');
+        if (received < 1024) {
+          if (await file.exists()) await file.delete();
+          return null;
+        }
+
+        await _saveMeta(song, file.path);
+        return file.path;
       } finally {
         client.close();
       }
-
-      await _saveMeta(song, file.path);
-      return file.path;
     } catch (e) {
       rlog('[DownloadService] downloadSong error for ${song.id}: $e');
       return null;
@@ -95,13 +108,12 @@ class DownloadService {
   Future<void> _saveMeta(Song song, String localPath) async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_metaKey);
-    final list = raw != null ? List<Map<String, dynamic>>.from(jsonDecode(raw)) : <Map<String, dynamic>>[];
+    final list = raw != null
+        ? List<Map<String, dynamic>>.from(jsonDecode(raw))
+        : <Map<String, dynamic>>[];
     list.removeWhere((e) => e['id'] == song.id);
-    
-    // Create a JSON-serializable map from the Song object
     final songJson = song.toJson();
     songJson['audioUrl'] = localPath;
-    
     list.insert(0, songJson);
     await prefs.setString(_metaKey, jsonEncode(list));
   }

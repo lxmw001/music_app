@@ -192,7 +192,6 @@ class YouTubeWebPlayer {
     if (call.method != 'onEvent') return;
     try {
       final raw = call.arguments as String;
-      debugPrint('[YouTubeWebPlayer] event: $raw');
       final envelope = jsonDecode(raw) as Map<String, dynamic>;
       final type = envelope['type'] as String?;
       // HTML wraps payload in envelope['data'] — flatten it for convenience
