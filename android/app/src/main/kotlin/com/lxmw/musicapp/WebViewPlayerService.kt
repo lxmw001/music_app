@@ -322,12 +322,92 @@ class WebViewPlayerService : Service() {
         downloadReceived = 0L
         pendingDownloadPath = destPath
         pendingDownloadId = videoId
-        MainActivity.forwardDownloadChunk(this, """{"id":"$videoId","total":0,"started":true}""")
-        // Always trigger a fresh load so Chromium makes a new googlevideo request
-        // which the interceptor can capture. seekTo(0) forces a new segment fetch.
-        android.os.Handler(android.os.Looper.getMainLooper()).post {
-            sendCommand("(function(){ if(player && player.seekTo) { player.seekTo(0, true); } else { window.__cmd('load','$videoId',0); } })()")
-        }
+
+        // Resolve the audio URL from our server proxy (URL will be locked to
+        // server IP, but we'll try fetching it with Android's DownloadManager
+        // which uses a different HTTP stack than OkHttp/HttpURLConnection)
+        Thread {
+            try {
+                val client = okhttp3.OkHttpClient.Builder()
+                    .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+                    .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+                    .build()
+
+                val resolveResp = client.newCall(
+                    okhttp3.Request.Builder()
+                        .url("https://music-app-server-950104611859.us-central1.run.app/player/resolve/$videoId")
+                        .build()
+                ).execute()
+
+                val body = resolveResp.body?.string() ?: ""
+                android.util.Log.d("DownloadService", "resolve: ${body.take(200)}")
+                val json = org.json.JSONObject(body)
+
+                if (json.has("error")) {
+                    MainActivity.forwardDownloadChunk(this,
+                        """{"id":"$videoId","error":"${json.getString("error").take(100)}"}""")
+                    return@Thread
+                }
+
+                val audioUrl = json.getString("url")
+                val totalSize = json.optLong("contentLength", 0L)
+                android.util.Log.d("DownloadService", "Trying DownloadManager for $videoId")
+
+                // Use Android's DownloadManager — different HTTP stack than OkHttp
+                val cookies = android.webkit.CookieManager.getInstance()
+                    .getCookie("https://www.youtube.com") ?: ""
+
+                val dm = getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
+                val dmReq = android.app.DownloadManager.Request(android.net.Uri.parse(audioUrl)).apply {
+                    addRequestHeader("User-Agent", "com.google.android.youtube/19.13.36 (Linux; U; Android 11) gzip")
+                    if (cookies.isNotEmpty()) addRequestHeader("Cookie", cookies)
+                    setDestinationUri(android.net.Uri.fromFile(java.io.File(destPath)))
+                    setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_HIDDEN)
+                }
+                val dmId = dm.enqueue(dmReq)
+                android.util.Log.d("DownloadService", "DownloadManager enqueued: $dmId")
+
+                MainActivity.forwardDownloadChunk(this,
+                    """{"id":"$videoId","total":$totalSize,"started":true}""")
+
+                // Poll progress
+                val query = android.app.DownloadManager.Query().setFilterById(dmId)
+                var done = false
+                while (!done) {
+                    Thread.sleep(1000)
+                    val cursor = dm.query(query)
+                    if (cursor.moveToFirst()) {
+                        val statusIdx = cursor.getColumnIndex(android.app.DownloadManager.COLUMN_STATUS)
+                        val bytesIdx = cursor.getColumnIndex(android.app.DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+                        val reasonIdx = cursor.getColumnIndex(android.app.DownloadManager.COLUMN_REASON)
+                        val status = cursor.getInt(statusIdx)
+                        val bytes = cursor.getLong(bytesIdx)
+                        val reason = cursor.getInt(reasonIdx)
+                        android.util.Log.d("DownloadService", "DM status=$status bytes=$bytes reason=$reason")
+                        when (status) {
+                            android.app.DownloadManager.STATUS_SUCCESSFUL -> {
+                                MainActivity.forwardDownloadChunk(this, """{"id":"$videoId","received":$bytes}""")
+                                MainActivity.forwardDownloadChunk(this, """{"id":"$videoId","done":true}""")
+                                done = true
+                            }
+                            android.app.DownloadManager.STATUS_FAILED -> {
+                                MainActivity.forwardDownloadChunk(this,
+                                    """{"id":"$videoId","error":"DownloadManager failed reason=$reason"}""")
+                                done = true
+                            }
+                            android.app.DownloadManager.STATUS_RUNNING -> {
+                                MainActivity.forwardDownloadChunk(this, """{"id":"$videoId","received":$bytes}""")
+                            }
+                        }
+                    }
+                    cursor.close()
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("DownloadService", "download failed: ${e.message}")
+                MainActivity.forwardDownloadChunk(this,
+                    """{"id":"$videoId","error":"${e.message?.take(100)?.replace("\"","'")}"}""")
+            }
+        }.start()
     }
 
     // ── JS Bridge ─────────────────────────────────────────────────────────
