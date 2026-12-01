@@ -317,17 +317,16 @@ class WebViewPlayerService : Service() {
      */
     fun startWebViewDownload(videoId: String, destPath: String) {
         android.util.Log.d("DownloadService", "startWebViewDownload: $videoId → $destPath")
-        // Reset any previous download state
         downloadOutput?.runCatching { close() }
         downloadOutput = null
         downloadReceived = 0L
         pendingDownloadPath = destPath
         pendingDownloadId = videoId
-        // Notify Dart — total will come from the first intercepted Content-Length
         MainActivity.forwardDownloadChunk(this, """{"id":"$videoId","total":0,"started":true}""")
-        // If nothing is currently playing this video, load it
+        // Always trigger a fresh load so Chromium makes a new googlevideo request
+        // which the interceptor can capture. seekTo(0) forces a new segment fetch.
         android.os.Handler(android.os.Looper.getMainLooper()).post {
-            sendCommand("(function(){ if(!player || player.getVideoData().video_id !== '$videoId') { window.__cmd('load','$videoId',0); } })()")
+            sendCommand("(function(){ if(player && player.seekTo) { player.seekTo(0, true); } else { window.__cmd('load','$videoId',0); } })()")
         }
     }
 
