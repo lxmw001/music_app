@@ -16,12 +16,23 @@ void main() {
   late MockAudioPlayer mockPlayer;
   late AudioPlayerHandler handler;
 
-  // Minimal stubs required by AudioPlayerHandler._init()
+  // Minimal stubs required by AudioPlayerHandler._init() — the handler now
+  // subscribes to position/duration/playing streams to merge them with the
+  // WebView player streams, so all must be stubbed.
   void _stubPlayerStreams() {
     when(mockPlayer.playbackEventStream).thenAnswer(
       (_) => const Stream.empty(),
     );
     when(mockPlayer.sequenceStateStream).thenAnswer(
+      (_) => const Stream.empty(),
+    );
+    when(mockPlayer.positionStream).thenAnswer(
+      (_) => const Stream.empty(),
+    );
+    when(mockPlayer.durationStream).thenAnswer(
+      (_) => const Stream.empty(),
+    );
+    when(mockPlayer.playingStream).thenAnswer(
       (_) => const Stream.empty(),
     );
   }
@@ -129,6 +140,7 @@ void main() {
       when(mockPlayer.speed).thenReturn(1.0);
       when(mockPlayer.currentIndex).thenReturn(null);
 
+      // videoId omitted (null) → no WebView routing, uses just_audio
       await handler.setAudioSource(url, item);
 
       final captured = verify(mockPlayer.setAudioSource(captureAny, initialIndex: anyNamed('initialIndex'), initialPosition: anyNamed('initialPosition'), preload: anyNamed('preload'))).captured.single;
@@ -148,23 +160,58 @@ void main() {
     });
   });
 
-  group('AudioPlayerHandler streams', () {
-    test('positionStream returns player.positionStream', () {
-      final stream = Stream.value(const Duration(seconds: 10));
-      when(mockPlayer.positionStream).thenAnswer((_) => stream);
-      expect(handler.positionStream, stream);
+  group('AudioPlayerHandler merged streams', () {
+    // The handler subscribes to the player's streams in its constructor,
+    // so each test must re-stub the streams BEFORE creating a new handler.
+    test('positionStream forwards player position events', () async {
+      final controller = StreamController<Duration>.broadcast();
+      when(mockPlayer.positionStream).thenAnswer((_) => controller.stream);
+      final h = AudioPlayerHandler(player: mockPlayer);
+
+      final received = <Duration>[];
+      final sub = h.positionStream.listen(received.add);
+
+      await pumpEventQueue();
+      controller.add(const Duration(seconds: 10));
+      await pumpEventQueue();
+
+      await sub.cancel();
+      await controller.close();
+      expect(received, contains(const Duration(seconds: 10)));
     });
 
-    test('durationStream returns player.durationStream', () {
-      final stream = Stream<Duration?>.value(const Duration(seconds: 200));
-      when(mockPlayer.durationStream).thenAnswer((_) => stream);
-      expect(handler.durationStream, stream);
+    test('durationStream forwards player duration events', () async {
+      final controller = StreamController<Duration?>.broadcast();
+      when(mockPlayer.durationStream).thenAnswer((_) => controller.stream);
+      final h = AudioPlayerHandler(player: mockPlayer);
+
+      final received = <Duration?>[];
+      final sub = h.durationStream.listen(received.add);
+
+      await pumpEventQueue();
+      controller.add(const Duration(seconds: 200));
+      await pumpEventQueue();
+
+      await sub.cancel();
+      await controller.close();
+      expect(received, contains(const Duration(seconds: 200)));
     });
 
-    test('playingStream returns player.playingStream', () {
-      final stream = Stream.value(true);
-      when(mockPlayer.playingStream).thenAnswer((_) => stream);
-      expect(handler.playingStream, stream);
+    test('playingStream forwards player playing events', () async {
+      final controller = StreamController<bool>.broadcast();
+      when(mockPlayer.playingStream).thenAnswer((_) => controller.stream);
+      final h = AudioPlayerHandler(player: mockPlayer);
+
+      final received = <bool>[];
+      final sub = h.playingStream.listen(received.add);
+
+      await pumpEventQueue();
+      controller.add(true);
+      await pumpEventQueue();
+
+      await sub.cancel();
+      await controller.close();
+      expect(received, contains(true));
     });
   });
 }
