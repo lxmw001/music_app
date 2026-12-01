@@ -125,10 +125,10 @@ class WebViewPlayerService : Service() {
                     val dlId = pendingDownloadId ?: return null
                     val dlPath = pendingDownloadPath ?: return null
 
-                    // Skip tiny segment requests (rn= > 1 means subsequent SABR chunks)
+                    // Skip tiny segment requests (rn= > 2 means subsequent SABR chunks)
                     val rnMatch = Regex("[?&]rn=(\\d+)").find(url)
                     val segNum = rnMatch?.groupValues?.get(1)?.toIntOrNull() ?: 0
-                    if (segNum > 1) return null
+                    if (segNum > 2) return null
 
                     android.util.Log.d("DownloadService", "Intercepting for download (rn=$segNum): ${url.take(100)}")
 
@@ -152,9 +152,13 @@ class WebViewPlayerService : Service() {
                         val cookies = android.webkit.CookieManager.getInstance()
                             .getCookie("https://www.youtube.com") ?: ""
 
+                        // Use the yt-dlp style User-Agent that accompanies the URL extraction
                         val req = okhttp3.Request.Builder()
                             .url(plainUrl)
-                            .header("User-Agent", "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
+                            .header("User-Agent", "com.google.android.youtube/19.13.36 (Linux; U; Android 11) gzip")
+                            .header("Accept", "*/*")
+                            .header("Accept-Encoding", "gzip")
+                            .header("X-Goog-Api-Format-Version", "2")
                             .apply { if (cookies.isNotEmpty()) header("Cookie", cookies) }
                             .build()
 
@@ -307,22 +311,24 @@ class WebViewPlayerService : Service() {
     }
 
     /**
-     * Prime the interceptor to capture+tee the next audio stream request,
-     * then load the video in the WebView. The interceptor strips SABR params
-     * so YouTube responds with plain MP4 instead of the UMP binary protocol.
+     * Prime the interceptor to tee the NEXT googlevideo audio requests to file.
+     * Does NOT reload the video — if the song is currently playing, its ongoing
+     * segments get captured. If not playing, caller should ensure the song loads.
      */
     fun startWebViewDownload(videoId: String, destPath: String) {
         android.util.Log.d("DownloadService", "startWebViewDownload: $videoId → $destPath")
-        pendingDownloadId = videoId
-        pendingDownloadPath = destPath
+        // Reset any previous download state
+        downloadOutput?.runCatching { close() }
+        downloadOutput = null
         downloadReceived = 0L
-        // Load the video — this triggers Chromium to fetch from googlevideo.com,
-        // which we intercept in shouldInterceptRequest.
-        android.os.Handler(android.os.Looper.getMainLooper()).post {
-            sendCommand("window.__cmd(\"load\", \"$videoId\", 0)")
-        }
-        // Notify Dart that download started (total unknown until intercept fires)
+        pendingDownloadPath = destPath
+        pendingDownloadId = videoId
+        // Notify Dart — total will come from the first intercepted Content-Length
         MainActivity.forwardDownloadChunk(this, """{"id":"$videoId","total":0,"started":true}""")
+        // If nothing is currently playing this video, load it
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            sendCommand("(function(){ if(!player || player.getVideoData().video_id !== '$videoId') { window.__cmd('load','$videoId',0); } })()")
+        }
     }
 
     // ── JS Bridge ─────────────────────────────────────────────────────────
