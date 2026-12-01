@@ -338,10 +338,17 @@ class YouTubeService {
       final results = <Song>[];
       for (final artist in topArtists) {
         final limit = (maxResults / topArtists.length).ceil();
-        final videos = await _gateway.search(artist, limit: limit + 2);
-        results.addAll(
-          videos.where((v) => !likedIds.contains(v.id.value)).take(limit).map(_videoToSong),
-        );
+        try {
+          final videos = await _gateway.search(artist, limit: limit + 2);
+          results.addAll(
+            videos.where((v) => !likedIds.contains(v.id.value)).take(limit).map(_videoToSong),
+          );
+        } catch (e) {
+          // youtube_explode throws FormatException on search results containing
+          // past livestreams ("Streamed … ago" where it expects a view count).
+          // Skip this artist instead of aborting the whole suggestion fetch.
+          rlog('[YouTubeService.getSuggestionsFromHistory] search "$artist" failed: $e');
+        }
       }
       return (results..shuffle()).take(maxResults).toList();
     }, [], tag: 'YouTubeService.getSuggestionsFromHistory');
