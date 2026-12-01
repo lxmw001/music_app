@@ -14,7 +14,6 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
-import android.view.View
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -24,38 +23,30 @@ import android.webkit.WebViewClient
 
 /**
  * Foreground service that owns the YouTube player WebView.
- *
- * The WebView must live in a Service (not the Activity) because Android
- * pauses WebView media playback when the host Activity is backgrounded —
- * screen lock killed audio even with a wake lock, audio focus, and
- * resumeTimers(). A foreground service is exempt from background
- * restrictions, so the WebView keeps playing when the screen is off.
  */
 class WebViewPlayerService : Service() {
 
     companion object {
         const val CHANNEL_ID = "webview_player"
-        const val NOTIFICATION_ID = 0x77 // distinct from audio_service's notification
+        const val NOTIFICATION_ID = 0x77
         const val ACTION_START = "com.lxmw.musicapp.START"
         const val ACTION_STOP = "com.lxmw.musicapp.STOP"
 
         @Volatile var instance: WebViewPlayerService? = null
             private set
 
-        /** Commands that arrived before the service finished starting. */
         val pendingJs = mutableListOf<String>()
     }
 
     private var _webView: WebView? = null
     val webView: WebView? get() = _webView
     private var wakeLock: PowerManager.WakeLock? = null
-    // Last audio stream URL captured from Chromium's requests during playback.
-    // This URL is locked to the device's IP so only Chromium (or native Android
-    // HTTP) can fetch it successfully — not Cloud Run's HTTP client.
-    @Volatile var lastAudioStreamUrl: String? = null
-    private var _lastAudioStreamUrl: String?
-        get() = lastAudioStreamUrl
-        set(v) { lastAudioStreamUrl = v }
+
+    // Pending download state: set before playing the video to download
+    @Volatile private var pendingDownloadId: String? = null
+    @Volatile private var pendingDownloadPath: String? = null
+    @Volatile private var downloadOutput: java.io.FileOutputStream? = null
+    @Volatile private var downloadReceived: Long = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -66,13 +57,8 @@ class WebViewPlayerService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-
+        if (intent?.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
         startAsForeground()
-
         if (_webView == null) {
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 createWebView()
@@ -83,47 +69,33 @@ class WebViewPlayerService : Service() {
     }
 
     private fun startAsForeground() {
-        val notification = buildNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
-        }
+        val n = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+            startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        else
+            startForeground(NOTIFICATION_ID, n)
     }
 
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Background Playback",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
+            val ch = NotificationChannel(CHANNEL_ID, "Background Playback", NotificationManager.IMPORTANCE_LOW).apply {
                 description = "Keeps YouTube playback alive when the screen is off"
                 setShowBadge(false)
             }
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.createNotificationChannel(channel)
+            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(ch)
         }
     }
 
     private fun buildNotification(): Notification {
-        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
-        val contentIntent = PendingIntent.getActivity(
-            this, 0, launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val pi = PendingIntent.getActivity(this, 0,
+            packageManager.getLaunchIntentForPackage(packageName),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             Notification.Builder(this, CHANNEL_ID)
-        } else {
-            @Suppress("DEPRECATION") Notification.Builder(this)
-        }
-        return builder
-            .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle("Music")
-            .setContentText("Playing in background")
-            .setContentIntent(contentIntent)
-            .setOngoing(true)
-            .build()
+        else @Suppress("DEPRECATION") Notification.Builder(this)
+        return b.setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle("Music").setContentText("Playing in background")
+            .setContentIntent(pi).setOngoing(true).build()
     }
 
     // ── WebView ────────────────────────────────────────────────────────────
@@ -143,32 +115,128 @@ class WebViewPlayerService : Service() {
                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             }
             webViewClient = object : WebViewClient() {
-                // Intercept googlevideo requests to capture the audio stream URL
-                // for downloads. The URL is IP-locked to this device — we grab it
-                // during normal playback and reuse it for the download fetch.
                 override fun shouldInterceptRequest(
                     view: WebView?,
                     request: android.webkit.WebResourceRequest?
                 ): android.webkit.WebResourceResponse? {
                     val url = request?.url?.toString() ?: return null
-                    if (url.contains("googlevideo.com") && url.contains("videoplayback")) {
-                        // Log the full URL to find the right pattern
-                        android.util.Log.d("DownloadService", "googlevideo FULL: $url")
-                        // Capture: prefer audio-only (mime=audio or itag for audio-only)
-                        // Audio-only itags: 139,140,141,249,250,251,599,600
-                        val isAudio = url.contains("mime=audio") ||
-                            url.contains("mime%3Daudio") ||
-                            Regex("itag=(139|140|141|249|250|251|599|600)").containsMatchIn(url)
-                        if (isAudio) {
-                            android.util.Log.d("DownloadService", "Captured audio URL (itag match)")
-                            _lastAudioStreamUrl = url
-                        } else if (_lastAudioStreamUrl == null) {
-                            // Fallback: capture any videoplayback URL
-                            android.util.Log.d("DownloadService", "Captured fallback URL")
-                            _lastAudioStreamUrl = url
+                    if (!url.contains("googlevideo.com") || !url.contains("videoplayback")) return null
+
+                    val dlId = pendingDownloadId ?: return null
+                    val dlPath = pendingDownloadPath ?: return null
+
+                    // Skip tiny segment requests (rn= > 1 means subsequent SABR chunks)
+                    val rnMatch = Regex("[?&]rn=(\\d+)").find(url)
+                    val segNum = rnMatch?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                    if (segNum > 1) return null
+
+                    android.util.Log.d("DownloadService", "Intercepting for download (rn=$segNum): ${url.take(100)}")
+
+                    // Strip SABR params to get a plain MP4 response
+                    val plainUrl = url
+                        .replace(Regex("[&?]sabr=\\d+"), "")
+                        .replace(Regex("[&?]alr=yes"), "")
+                        .replace(Regex("[&?]sq=\\d+"), "")
+                        .replace(Regex("[&?]rn=\\d+"), "")
+                        .replace(Regex("[&?]rbuf=\\d+"), "")
+                        .replace(Regex("[&?]range=\\d+-\\d+"), "")
+
+                    android.util.Log.d("DownloadService", "Plain URL: ${plainUrl.take(100)}")
+
+                    return try {
+                        val client = okhttp3.OkHttpClient.Builder()
+                            .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+                            .readTimeout(300, java.util.concurrent.TimeUnit.SECONDS)
+                            .build()
+
+                        val cookies = android.webkit.CookieManager.getInstance()
+                            .getCookie("https://www.youtube.com") ?: ""
+
+                        val req = okhttp3.Request.Builder()
+                            .url(plainUrl)
+                            .header("User-Agent", "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
+                            .apply { if (cookies.isNotEmpty()) header("Cookie", cookies) }
+                            .build()
+
+                        val resp = client.newCall(req).execute()
+                        android.util.Log.d("DownloadService", "OkHttp: ${resp.code} ct=${resp.header("Content-Type")} len=${resp.header("Content-Length")}")
+
+                        if (!resp.isSuccessful) {
+                            android.util.Log.e("DownloadService", "OkHttp failed: ${resp.code}")
+                            return null
                         }
+
+                        val contentType = resp.header("Content-Type", "audio/mp4")!!
+                        val contentLength = resp.header("Content-Length")?.toLongOrNull() ?: 0L
+
+                        MainActivity.forwardDownloadChunk(this@WebViewPlayerService,
+                            """{"id":"$dlId","total":$contentLength,"started":true}""")
+
+                        // TeeInputStream: pipe bytes to file while Chromium reads
+                        val file = java.io.File(dlPath)
+                        file.parentFile?.mkdirs()
+                        val fos = java.io.FileOutputStream(file)
+                        downloadOutput = fos
+                        downloadReceived = 0L
+
+                        val bodyStream = resp.body!!.byteStream()
+                        val tee = object : java.io.InputStream() {
+                            override fun read(): Int {
+                                val b = bodyStream.read()
+                                if (b != -1) {
+                                    fos.write(b)
+                                    downloadReceived++
+                                    if (downloadReceived % (512 * 1024) == 0L) {
+                                        MainActivity.forwardDownloadChunk(this@WebViewPlayerService,
+                                            """{"id":"$dlId","received":$downloadReceived}""")
+                                    }
+                                } else {
+                                    fos.flush()
+                                    fos.close()
+                                    android.util.Log.d("DownloadService", "Tee complete, bytes=$downloadReceived")
+                                    MainActivity.forwardDownloadChunk(this@WebViewPlayerService,
+                                        """{"id":"$dlId","received":$downloadReceived}""")
+                                    MainActivity.forwardDownloadChunk(this@WebViewPlayerService,
+                                        """{"id":"$dlId","done":true}""")
+                                    pendingDownloadId = null
+                                    pendingDownloadPath = null
+                                }
+                                return b
+                            }
+                            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                                val n = bodyStream.read(b, off, len)
+                                if (n > 0) {
+                                    fos.write(b, off, n)
+                                    downloadReceived += n
+                                    if (downloadReceived % (512 * 1024) < n) {
+                                        MainActivity.forwardDownloadChunk(this@WebViewPlayerService,
+                                            """{"id":"$dlId","received":$downloadReceived}""")
+                                    }
+                                } else if (n == -1) {
+                                    fos.flush()
+                                    fos.close()
+                                    android.util.Log.d("DownloadService", "Tee complete, bytes=$downloadReceived")
+                                    MainActivity.forwardDownloadChunk(this@WebViewPlayerService,
+                                        """{"id":"$dlId","received":$downloadReceived}""")
+                                    MainActivity.forwardDownloadChunk(this@WebViewPlayerService,
+                                        """{"id":"$dlId","done":true}""")
+                                    pendingDownloadId = null
+                                    pendingDownloadPath = null
+                                }
+                                return n
+                            }
+                            override fun close() { bodyStream.close() }
+                        }
+
+                        val headers = mutableMapOf<String, String>()
+                        resp.headers.forEach { (k, v) -> headers[k] = v }
+                        headers["Access-Control-Allow-Origin"] = "*"
+
+                        android.webkit.WebResourceResponse(contentType, "UTF-8", resp.code, "OK", headers, tee)
+                    } catch (e: Exception) {
+                        android.util.Log.e("DownloadService", "Intercept error: ${e.message}")
+                        null
                     }
-                    return null
                 }
             }
             webChromeClient = WebChromeClient()
@@ -180,7 +248,6 @@ class WebViewPlayerService : Service() {
 
         _webView = wv
 
-        // Flush any commands that arrived before the WebView was ready
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
             pendingJs.forEach { wv.evaluateJavascript(it, null) }
             pendingJs.clear()
@@ -193,7 +260,7 @@ class WebViewPlayerService : Service() {
         val wv = _webView ?: return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
         if (!Settings.canDrawOverlays(this)) return
-        if (wv.parent != null) return // already attached
+        if (wv.parent != null) return
 
         val density = resources.displayMetrics.density
         val widthPx = (200 * density).toInt()
@@ -203,9 +270,7 @@ class WebViewPlayerService : Service() {
             widthPx, heightPx,
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            else
-                @Suppress("DEPRECATION")
-                WindowManager.LayoutParams.TYPE_PHONE,
+            else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -213,35 +278,24 @@ class WebViewPlayerService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = -widthPx // fully off-screen left
+            x = -widthPx
             y = 0
         }
 
         val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        try {
-            wm.addView(wv, params)
-        } catch (e: Exception) {
-            // Window add failed — WebView stays unattached; playback may
-            // pause on lock screen, but foreground service still helps.
-        }
+        try { wm.addView(wv, params) } catch (e: Exception) { }
     }
 
     fun sendCommand(js: String) {
         val wv = _webView
-        if (wv == null) {
-            pendingJs.add(js)
-        } else {
-            wv.evaluateJavascript(js, null)
-        }
+        if (wv == null) pendingJs.add(js)
+        else wv.evaluateJavascript(js, null)
     }
 
     fun acquireWakeLock() {
         if (wakeLock?.isHeld == true) return
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(
-            PowerManager.PARTIAL_WAKE_LOCK,
-            "MusicApp:WebViewPlayer"
-        ).also {
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MusicApp:WebViewPlayer").also {
             it.setReferenceCounted(false)
             it.acquire(6 * 60 * 60 * 1000L)
         }
@@ -253,98 +307,26 @@ class WebViewPlayerService : Service() {
     }
 
     /**
-     * Download audio using OkHttp, which uses Android's native HTTP stack
-     * (supports HTTP/3 QUIC on Android 10+). This bypasses the CORS restriction
-     * that blocks fetch() in the WebView renderer, and uses the same QUIC path
-     * that Chromium uses — avoiding the HTTP/1.1 403 on rqh=1 URLs.
+     * Prime the interceptor to capture+tee the next audio stream request,
+     * then load the video in the WebView. The interceptor strips SABR params
+     * so YouTube responds with plain MP4 instead of the UMP binary protocol.
      */
     fun startWebViewDownload(videoId: String, destPath: String) {
-        // First get the audio URL from our resolve endpoint
-        val resolveUrl = "https://music-app-server-950104611859.us-central1.run.app/player/resolve/$videoId"
-        android.util.Log.d("DownloadService", "startWebViewDownload: resolving $videoId")
-
-        Thread {
-            try {
-                // Step 1: resolve audio URL via server (yt-dlp on server gets URL with server IP)
-                // We need the URL locked to device IP — use the WebView to resolve it instead
-                // by calling our /player/resolve endpoint from the WebView context
-                val client = okhttp3.OkHttpClient.Builder()
-                    .followRedirects(true)
-                    .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
-                    .readTimeout(300, java.util.concurrent.TimeUnit.SECONDS)
-                    .build()
-
-                // Get audio URL from server resolve endpoint
-                val resolveReq = okhttp3.Request.Builder().url(resolveUrl).get().build()
-                val resolveResp = client.newCall(resolveReq).execute()
-                val resolveBody = resolveResp.body?.string() ?: ""
-                android.util.Log.d("DownloadService", "resolve response: ${resolveBody.take(200)}")
-
-                val json = org.json.JSONObject(resolveBody)
-                if (json.has("error")) {
-                    MainActivity.forwardDownloadChunk(this,
-                        """{"id":"$videoId","error":"${json.getString("error")}"}""")
-                    return@Thread
-                }
-
-                val audioUrl = json.getString("url")
-                val totalSize = json.optLong("contentLength", 0L)
-                android.util.Log.d("DownloadService", "audio url (first 100): ${audioUrl.take(100)}")
-
-                MainActivity.forwardDownloadChunk(this,
-                    """{"id":"$videoId","total":$totalSize,"started":true}""")
-
-                // Step 2: fetch audio bytes with OkHttp
-                // Forward WebView cookies for authentication
-                val cookies = android.webkit.CookieManager.getInstance()
-                    .getCookie("https://www.youtube.com") ?: ""
-
-                val audioReq = okhttp3.Request.Builder()
-                    .url(audioUrl)
-                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
-                    .apply { if (cookies.isNotEmpty()) header("Cookie", cookies) }
-                    .build()
-
-                val audioResp = client.newCall(audioReq).execute()
-                android.util.Log.d("DownloadService", "audio response: ${audioResp.code} ${audioResp.header("Content-Type")}")
-
-                if (!audioResp.isSuccessful) {
-                    MainActivity.forwardDownloadChunk(this,
-                        """{"id":"$videoId","error":"HTTP ${audioResp.code}"}""")
-                    return@Thread
-                }
-
-                val file = java.io.File(destPath)
-                file.parentFile?.mkdirs()
-                var received = 0L
-                val buf = ByteArray(64 * 1024)
-
-                audioResp.body?.byteStream()?.use { input ->
-                    java.io.FileOutputStream(file).use { output ->
-                        var n: Int
-                        while (input.read(buf).also { n = it } != -1) {
-                            output.write(buf, 0, n)
-                            received += n
-                            if (received % (512 * 1024) == 0L) {
-                                MainActivity.forwardDownloadChunk(this,
-                                    """{"id":"$videoId","received":$received}""")
-                            }
-                        }
-                    }
-                }
-
-                android.util.Log.d("DownloadService", "download complete, bytes=$received")
-                MainActivity.forwardDownloadChunk(this, """{"id":"$videoId","received":$received}""")
-                MainActivity.forwardDownloadChunk(this, """{"id":"$videoId","done":true}""")
-
-            } catch (e: Exception) {
-                android.util.Log.e("DownloadService", "download failed: ${e.message}")
-                MainActivity.forwardDownloadChunk(this,
-                    """{"id":"$videoId","error":"${e.message?.replace("\"","'")}"}""")
-            }
-        }.start()
+        android.util.Log.d("DownloadService", "startWebViewDownload: $videoId → $destPath")
+        pendingDownloadId = videoId
+        pendingDownloadPath = destPath
+        downloadReceived = 0L
+        // Load the video — this triggers Chromium to fetch from googlevideo.com,
+        // which we intercept in shouldInterceptRequest.
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            sendCommand("window.__cmd(\"load\", \"$videoId\", 0)")
+        }
+        // Notify Dart that download started (total unknown until intercept fires)
+        MainActivity.forwardDownloadChunk(this, """{"id":"$videoId","total":0,"started":true}""")
     }
-    // Events from JS land here — forwarded to MainActivity's channel if alive
+
+    // ── JS Bridge ─────────────────────────────────────────────────────────
+
     private inner class JsBridge {
         @JavascriptInterface
         fun onEvent(json: String) {
