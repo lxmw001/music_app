@@ -434,8 +434,24 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
     }
   }
 
+  // Palette results keyed by image URL — avoids re-decoding + quantizing
+  // the thumbnail on the main isolate for every song change.
+  static final _dominantColorCache = <String, Color?>{};
+
   Future<void> _updateDominantColor(String? imageUrl) async {
     if (imageUrl == null || imageUrl.isEmpty) return;
+    // Palette extraction decodes the thumbnail on the main isolate — cache
+    // by URL so repeat songs / restored queues don't re-decode (memory
+    // pressure was visible as scudo allocator exhaustion + frame drops).
+    if (_dominantColorCache.containsKey(imageUrl)) {
+      final cached = _dominantColorCache[imageUrl];
+      if (cached != null) {
+        _dominantColor = cached;
+        _themeProvider?.updateAdaptiveColor(cached);
+        notifyListeners();
+      }
+      return;
+    }
     try {
       final generator = await PaletteGenerator.fromImageProvider(
         NetworkImage(imageUrl),
@@ -445,6 +461,11 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
       final color = generator.vibrantColor?.color ?? 
                     generator.lightVibrantColor?.color ?? 
                     generator.dominantColor?.color;
+
+      if (_dominantColorCache.length >= 40) {
+        _dominantColorCache.remove(_dominantColorCache.keys.first);
+      }
+      _dominantColorCache[imageUrl] = color;
 
       _dominantColor = color;
       if (_dominantColor != null && _themeProvider != null) {
@@ -1112,46 +1133,35 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
         .where((a) => a.isNotEmpty)
         .toSet();
 
+    // Genre label: most frequent genre tag across the completed playlist.
+    final genreCount = <String, int>{};
+    for (final s in completedQueue) {
+      for (final g in s.genres) {
+        final key = g.trim();
+        if (key.isNotEmpty) genreCount[key] = (genreCount[key] ?? 0) + 1;
+      }
+    }
+    String label = lastSong.artist;
+    if (genreCount.isNotEmpty) {
+      label = (genreCount.entries.toList()
+            ..sort((a, b) => b.value.compareTo(a.value)))
+          .first
+          .key;
+    }
+
     try {
-      // 1. Genre-based queries from Gemini (no artist names — e.g.
-      //    "vallenato romantico best songs") searched via the server.
-      List<Song> fresh = [];
-      String label = lastSong.artist;
-      try {
-        final metadata = await _youtubeService.getMetadata(lastSong.title);
-        if (metadata != null && metadata.suggestedQueries.isNotEmpty) {
-          if (metadata.genre.isNotEmpty) label = metadata.genre;
-          for (final query in metadata.suggestedQueries.take(3)) {
-            final result = await _serverService.searchSongs(query);
-            for (final s in result.songs) {
-              if (playedIds.contains(s.id)) continue;
-              if (playedArtists.contains(s.artist.toLowerCase().trim())) continue;
-              if (fresh.any((e) => e.id == s.id)) continue;
-              fresh.add(s);
-            }
-            if (fresh.length >= 15) break;
-          }
-        }
-      } catch (e) {
-        rlog('[GenreRadio] genre search failed: $e');
-      }
+      // Server generatePlaylist is genre-first now (searches '<genre> best
+      // songs'). Fresh search-youtube queries take 27-40s on the server —
+      // too slow for instant auto-advance, so we don't call them here.
+      final serverId = lastSong.serverId.isNotEmpty ? lastSong.serverId : lastSong.id;
+      final suggested = await _serverService.generatePlaylist(serverId, limit: 25);
+      var fresh = suggested.where((s) =>
+          !playedIds.contains(s.id) &&
+          !playedArtists.contains(s.artist.toLowerCase().trim())
+      ).toList();
 
-      // 2. Fallback: server related-song playlist, minus same-artist songs.
-      if (fresh.length < 5) {
-        final serverId = lastSong.serverId.isNotEmpty ? lastSong.serverId : lastSong.id;
-        final suggested = await _serverService.generatePlaylist(serverId, limit: 25);
-        for (final s in suggested) {
-          if (playedIds.contains(s.id)) continue;
-          if (playedArtists.contains(s.artist.toLowerCase().trim())) continue;
-          if (fresh.any((e) => e.id == s.id)) continue;
-          fresh.add(s);
-        }
-      }
-
-      // 3. Last resort: related songs even if same artist.
+      // Last resort: allow same-artist related songs rather than nothing.
       if (fresh.isEmpty) {
-        final serverId = lastSong.serverId.isNotEmpty ? lastSong.serverId : lastSong.id;
-        final suggested = await _serverService.generatePlaylist(serverId, limit: 25);
         fresh = suggested.where((s) => !playedIds.contains(s.id)).toList();
       }
 
