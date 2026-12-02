@@ -39,6 +39,7 @@ abstract class MusicPlayerProvider extends ChangeNotifier {
   bool get isTransitioning;
   bool isLoadingAudio(String songId);
   bool get isPlaying;
+  String? get genreRadioLabel; // non-null while genre radio is active
   Duration get currentPosition;
   Duration get totalDuration;
   Stream<Duration> get positionStream;
@@ -138,6 +139,7 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
   List<Song> _suggestedSongs = [];
   UserProfile? _userProfile;
   List<Vibe> _vibes = availableVibes;
+  String? _genreRadioLabel;
 
   Song? _pendingSong;
   List<Song>? _pendingQueue;
@@ -172,6 +174,8 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
   UserProfile? get userProfile => _userProfile;
   @override
   List<Vibe> get vibes => _vibes;
+  @override
+  String? get genreRadioLabel => _genreRadioLabel;
 
   @override
   Song? get currentSong => _currentSong;
@@ -652,6 +656,8 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
         _historyService.clearVibeState();
       }
 
+      _genreRadioLabel = null; // reset when user starts a new song manually
+
       if (queue != null) {
         _normalQueue = queue;
         _normalIndex = _normalQueue.indexWhere((s) => s.id == song.id);
@@ -1061,6 +1067,81 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
       _updateAudioHandlerQueue();
       playSong(next, fromQueue: true);
     } else if (_currentSong != null) {
+      // End of queue: if this was a real playlist (>1 song, not fast mode),
+      // start a genre radio based on the songs just played.
+      if (!_isFastModeActive && currentQueue.length > 1) {
+        _startGenreRadio(currentQueue);
+      } else {
+        _fetchAndPlaySuggestion();
+      }
+    }
+  }
+
+  /// Called when a playlist finishes. Extracts the dominant genre(s) from the
+  /// queue, then fetches trending songs in that genre and plays them.
+  void _startGenreRadio(List<Song> completedQueue) {
+    Future.microtask(() => _startGenreRadioAsync(completedQueue));
+  }
+
+  Future<void> _startGenreRadioAsync(List<Song> completedQueue) async {
+    // 1. Count genres across the queue.
+    final genreCount = <String, int>{};
+    for (final song in completedQueue) {
+      for (final g in song.genres) {
+        final key = g.trim();
+        if (key.isNotEmpty) genreCount[key] = (genreCount[key] ?? 0) + 1;
+      }
+    }
+
+    List<String> topGenres = (genreCount.entries.toList()
+          ..sort((a, b) => b.value.compareTo(a.value)))
+        .map((e) => e.key)
+        .take(2)
+        .toList();
+
+    // 2. Fallback: ask Gemini about the most-played artist if no genre tags.
+    if (topGenres.isEmpty && _currentSong != null) {
+      try {
+        final metadata = await _youtubeService.getMetadata(_currentSong!.title);
+        if (metadata != null && metadata.genre.isNotEmpty) {
+          topGenres = [metadata.genre];
+        }
+      } catch (e) {
+        rlog('[GenreRadio] Gemini fallback failed: $e');
+      }
+    }
+
+    if (topGenres.isEmpty) {
+      rlog('[GenreRadio] no genre detected, falling back to suggestion');
+      _fetchAndPlaySuggestion();
+      return;
+    }
+
+    rlog('[GenreRadio] Starting genre radio for: $topGenres');
+
+    try {
+      final songs = await _serverService.getTrending(limit: 25, genres: topGenres);
+      if (songs.isEmpty) {
+        rlog('[GenreRadio] server returned no songs, falling back');
+        _fetchAndPlaySuggestion();
+        return;
+      }
+
+      final playedIds = completedQueue.map((s) => s.id).toSet();
+      final filtered = songs.where((s) => !playedIds.contains(s.id)).toList();
+      final radioQueue = filtered.isNotEmpty ? filtered : songs;
+
+      final label = topGenres.first;
+      _genreRadioLabel = label;
+      _normalQueue = radioQueue;
+      _normalIndex = 0;
+      _historyService.saveQueue(_normalQueue, _normalIndex);
+      _updateAudioHandlerQueue();
+      notifyListeners();
+
+      await playSong(radioQueue.first, queue: radioQueue, fromQueue: true);
+    } catch (e) {
+      rlog('[GenreRadio] error: $e');
       _fetchAndPlaySuggestion();
     }
   }

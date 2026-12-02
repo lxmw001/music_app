@@ -196,7 +196,7 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
               SafeArea(
                 child: Column(
                   children: [
-                    _buildAppBar(context, song),
+                    _buildAppBar(context, player, song),
                     Expanded(
                       child: AnimatedSwitcher(
                         duration: const Duration(milliseconds: 500),
@@ -220,7 +220,7 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
     );
   }
 
-  Widget _buildAppBar(BuildContext context, song) {
+  Widget _buildAppBar(BuildContext context, MusicPlayerProvider player, song) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       child: Row(
@@ -233,11 +233,15 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
           Column(
             children: [
               Text(
-                'PLAYING FROM QUEUE',
+                player.genreRadioLabel != null
+                    ? '${player.genreRadioLabel!.toUpperCase()} RADIO'
+                    : 'PLAYING FROM QUEUE',
                 style: TextStyle(
                   fontSize: 10,
                   letterSpacing: 2.0,
-                  color: Colors.white.withValues(alpha: 0.4),
+                  color: player.genreRadioLabel != null
+                      ? Colors.white.withValues(alpha: 0.75)
+                      : Colors.white.withValues(alpha: 0.4),
                   fontWeight: FontWeight.w900,
                 ),
               ),
