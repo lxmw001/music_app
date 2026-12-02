@@ -113,10 +113,11 @@ class MusicServerService {
     }
   }
 
-  Future<List<Song>> generatePlaylist(String id, {int limit = 30, String? search}) async {
+  Future<List<Song>> generatePlaylist(String id, {int limit = 30, String? search, bool genreFirst = false}) async {
     var path = '/songs/$id/generate-playlist?limit=$limit';
     if (search != null && search.isNotEmpty) path += '&search=${Uri.encodeComponent(search)}';
-    
+    if (genreFirst) path += '&genreFirst=true';
+
     try {
       // Fresh generation runs a YouTube search + Gemini classification —
       // ~14s server-side. The default 15s ApiService timeout made this

@@ -1178,8 +1178,10 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
       // songs' pivoting on the SEED song's genre). Fresh search-youtube
       // queries take 27-40s server-side — too slow for auto-advance.
       final serverId = seed.serverId.isNotEmpty ? seed.serverId : seed.id;
-      rlog('[GenreRadio] requesting playlist for seed serverId=$serverId');
-      final suggested = await _serverService.generatePlaylist(serverId, limit: 25);
+      rlog('[GenreRadio] requesting genre playlist for seed serverId=$serverId genre=$seedGenre');
+      // genreFirst=true: server searches '<genre> best songs' instead of
+      // the artist-based query (which is for the FIRST playlist only).
+      final suggested = await _serverService.generatePlaylist(serverId, limit: 25, genreFirst: true);
       rlog('[GenreRadio] server returned ${suggested.length} songs');
 
       final fresh = suggested.where((s) =>
