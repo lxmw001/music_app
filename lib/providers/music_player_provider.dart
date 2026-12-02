@@ -1099,37 +1099,63 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
         .take(2)
         .toList();
 
-    // 2. Fallback: ask Gemini about the most-played artist if no genre tags.
-    if (topGenres.isEmpty && _currentSong != null) {
+    // 2. Fallback: ask Gemini about the last song if no genre tags.
+    // Gemini returns both a genre name and ready-made search queries.
+    List<String> geminiQueries = [];
+    if ((_currentSong != null) && (topGenres.isEmpty || true)) {
       try {
         final metadata = await _youtubeService.getMetadata(_currentSong!.title);
-        if (metadata != null && metadata.genre.isNotEmpty) {
-          topGenres = [metadata.genre];
+        if (metadata != null) {
+          if (topGenres.isEmpty && metadata.genre.isNotEmpty) {
+            topGenres = [metadata.genre];
+          }
+          geminiQueries = metadata.suggestedQueries;
         }
       } catch (e) {
         rlog('[GenreRadio] Gemini fallback failed: $e');
       }
     }
 
-    if (topGenres.isEmpty) {
+    if (topGenres.isEmpty && geminiQueries.isEmpty) {
       rlog('[GenreRadio] no genre detected, falling back to suggestion');
       _fetchAndPlaySuggestion();
       return;
     }
 
-    rlog('[GenreRadio] Starting genre radio for: $topGenres');
+    rlog('[GenreRadio] Starting genre radio for: $topGenres queries: $geminiQueries');
 
     try {
-      final songs = await _serverService.getTrending(limit: 25, genres: topGenres);
+      List<Song> songs = [];
+
+      // Prefer Gemini's search queries — they are genre-biased and avoid
+      // artist-specific results (e.g. "vallenato romantico best songs").
+      // Fall back to a plain genre query if Gemini had no queries.
+      final queries = geminiQueries.isNotEmpty
+          ? geminiQueries.take(3).toList()
+          : topGenres.map((g) => '$g best songs').toList();
+
+      final playedIds = completedQueue.map((s) => s.id).toSet();
+      for (final query in queries) {
+        try {
+          final result = await _serverService.searchSongs(query);
+          final fresh = result.songs.where((s) => !playedIds.contains(s.id)).toList();
+          for (final s in fresh) {
+            if (!songs.any((e) => e.id == s.id)) songs.add(s);
+          }
+          if (songs.length >= 15) break;
+        } catch (e) {
+          rlog('[GenreRadio] search "$query" failed: $e');
+        }
+      }
+
       if (songs.isEmpty) {
-        rlog('[GenreRadio] server returned no songs, falling back');
+        rlog('[GenreRadio] search returned no songs, falling back');
         _fetchAndPlaySuggestion();
         return;
       }
 
-      final playedIds = completedQueue.map((s) => s.id).toSet();
-      final filtered = songs.where((s) => !playedIds.contains(s.id)).toList();
-      final radioQueue = filtered.isNotEmpty ? filtered : songs;
+      songs.shuffle();
+      final radioQueue = songs.take(20).toList();
 
       final label = topGenres.first;
       _genreRadioLabel = label;
