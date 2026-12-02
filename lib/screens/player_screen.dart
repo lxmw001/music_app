@@ -449,10 +449,15 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
           child: Container(
             height: 80, width: 80,
             decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-            child: Icon(
-              player.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-              size: 48, color: Colors.black,
-            ),
+            child: isLoading
+                ? const Padding(
+                    padding: EdgeInsets.all(20),
+                    child: CircularProgressIndicator(strokeWidth: 3, color: Colors.black),
+                  )
+                : Icon(
+                    player.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                    size: 48, color: Colors.black,
+                  ),
           ),
         ),
         IconButton(
@@ -543,7 +548,6 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
               height: _coverStyle == 1 ? 110 : 320,
               child: ClipOval(child: image),
             ),
-            if (isLoading) Container(color: Colors.black54, child: const CircularProgressIndicator(color: Colors.white)),
           ])),
         ),
       );
@@ -556,7 +560,6 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
         borderRadius: BorderRadius.circular(32),
         child: Stack(alignment: Alignment.center, children: [
           image,
-          if (isLoading) Container(color: Colors.black54, child: const CircularProgressIndicator(color: Colors.white)),
         ]),
       ),
     );
