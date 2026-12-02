@@ -39,6 +39,7 @@ abstract class MusicPlayerProvider extends ChangeNotifier {
   bool get isTransitioning;
   bool isLoadingAudio(String songId);
   bool get isPlaying;
+  String? get genreRadioLabel; // non-null while genre radio is active
   Duration get currentPosition;
   Duration get totalDuration;
   Stream<Duration> get positionStream;
@@ -96,6 +97,15 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
     _notifyTimer = Timer(_notifyInterval, () {});
   }
 
+  /// Bypasses the 250ms throttle. Use for state changes that must reach
+  /// the UI immediately (play/pause toggling, errors).
+  void _notifyNow() {
+    _notifyTimer?.cancel();
+    _notifyTimer = null;
+    super.notifyListeners();
+    _notifyTimer = Timer(_notifyInterval, () {});
+  }
+
   AuthProvider? _authProvider;
   ThemeProvider? _themeProvider;
   
@@ -138,6 +148,7 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
   List<Song> _suggestedSongs = [];
   UserProfile? _userProfile;
   List<Vibe> _vibes = availableVibes;
+  String? _genreRadioLabel;
 
   Song? _pendingSong;
   List<Song>? _pendingQueue;
@@ -172,6 +183,8 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
   UserProfile? get userProfile => _userProfile;
   @override
   List<Vibe> get vibes => _vibes;
+  @override
+  String? get genreRadioLabel => _genreRadioLabel;
 
   @override
   Song? get currentSong => _currentSong;
@@ -234,11 +247,15 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
           final currentQueue = queue;
           final index = currentIndex;
           final queueHasMore = index < currentQueue.length - 1;
+          // Only pre-fetch suggestions for single-song play. Real playlists
+          // (length > 1) transition to genre radio instead.
+          final isSingleSong = currentQueue.length == 1;
           if (duration.inSeconds > 0 &&
               (duration - position).inSeconds <= 10 &&
               !_isFetchingSuggestions &&
               _suggestedSongs.isEmpty &&
-              !queueHasMore) {
+              !queueHasMore &&
+              isSingleSong) {
             _fetchSuggestionsInBackground();
           }
         }
@@ -318,7 +335,7 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
           _stallTimer = null;
         }
 
-        notifyListeners();
+        _notifyNow();
       });
 
       if (savedNormal != null) {
@@ -652,6 +669,8 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
         _historyService.clearVibeState();
       }
 
+      _genreRadioLabel = null; // reset when user starts a new song manually
+
       if (queue != null) {
         _normalQueue = queue;
         _normalIndex = _normalQueue.indexWhere((s) => s.id == song.id);
@@ -743,8 +762,16 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
     _updateDominantColor(song.imageUrl);
     notifyListeners();
     try {
-      await _audioHandler.setAudioSource(audioUrl, mediaItem, videoId: song.id);
-      if (seekTo != null && seekTo > Duration.zero) {
+      // WebView path: pass the start offset into the IFrame load itself so
+      // the song resumes at the saved position (a post-load seek races the
+      // player on fresh start). Local files keep the explicit seek.
+      final isWebViewUrl = !audioUrl.startsWith('/') && !audioUrl.startsWith('file://') && audioUrl.startsWith('yt:');
+      await _audioHandler.setAudioSource(
+        audioUrl, mediaItem,
+        videoId: song.id,
+        start: isWebViewUrl ? seekTo : null,
+      );
+      if (!isWebViewUrl && seekTo != null && seekTo > Duration.zero) {
         await _audioHandler.seek(seekTo);
       }
       await _audioHandler.play();
@@ -985,6 +1012,7 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
       _historyService.savePosition(_currentSong!, pos);
     }
     await _audioHandler.pause();
+    _notifyNow();
   }
 
   @override
@@ -998,6 +1026,7 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
       return;
     }
     await _audioHandler.play();
+    _notifyNow();
   }
 
   @override
@@ -1046,21 +1075,60 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
         _historyService.saveQueue(_normalQueue, _normalIndex);
       }
       playSong(currentQueue[index], fromQueue: true);
-    } else if (_suggestedSongs.isNotEmpty && currentQueue.length > 1) {
+    } else if (_suggestedSongs.isNotEmpty && currentQueue.length == 1) {
+      // Only use pre-fetched suggestion when playing a single song (no playlist).
+      // For real playlists (length > 1) go straight to genre radio below.
       final next = _suggestedSongs.first;
       _suggestedSongs = [];
-      if (_isFastModeActive) {
-        _vibeQueue.add(next);
-        _vibeIndex = _vibeQueue.length - 1;
-        _historyService.saveVibeQueue(_vibeQueue, _vibeIndex);
-      } else {
-        _normalQueue.add(next);
-        _normalIndex = _normalQueue.length - 1;
-        _historyService.saveQueue(_normalQueue, _normalIndex);
-      }
+      _normalQueue.add(next);
+      _normalIndex = _normalQueue.length - 1;
+      _historyService.saveQueue(_normalQueue, _normalIndex);
       _updateAudioHandlerQueue();
       playSong(next, fromQueue: true);
     } else if (_currentSong != null) {
+      // End of queue: if this was a real playlist (>1 song, not fast mode),
+      // start a genre radio based on the songs just played.
+      if (!_isFastModeActive && currentQueue.length > 1) {
+        _startGenreRadio(currentQueue);
+      } else {
+        _fetchAndPlaySuggestion();
+      }
+    }
+  }
+
+  /// Called when a playlist finishes. Fetches suggested songs based on the
+  /// last song played and continues playback.
+  void _startGenreRadio(List<Song> completedQueue) {
+    Future.microtask(() => _startGenreRadioAsync(completedQueue));
+  }
+
+  Future<void> _startGenreRadioAsync(List<Song> completedQueue) async {
+    final lastSong = completedQueue.last;
+    final serverId = lastSong.serverId.isNotEmpty ? lastSong.serverId : lastSong.id;
+    rlog('[GenreRadio] fetching suggestions based on: ${lastSong.title}');
+
+    try {
+      final playedIds = completedQueue.map((s) => s.id).toSet();
+      final suggested = await _serverService.generatePlaylist(serverId, limit: 25);
+      final fresh = suggested.where((s) => !playedIds.contains(s.id)).toList();
+
+      if (fresh.isEmpty) {
+        rlog('[GenreRadio] no suggestions returned, falling back');
+        _fetchAndPlaySuggestion();
+        return;
+      }
+
+      _genreRadioLabel = lastSong.artist;
+      // Append after the completed playlist so prev button still works.
+      _normalQueue = [...completedQueue, ...fresh];
+      _normalIndex = completedQueue.length;
+      _historyService.saveQueue(_normalQueue, _normalIndex);
+      _updateAudioHandlerQueue();
+      notifyListeners();
+
+      await playSong(fresh.first, queue: _normalQueue, fromQueue: true);
+    } catch (e) {
+      rlog('[GenreRadio] error: $e');
       _fetchAndPlaySuggestion();
     }
   }

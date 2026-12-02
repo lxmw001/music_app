@@ -2,6 +2,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import '../l10n/app_localizations.dart';
 import '../models/music_models.dart';
 import '../providers/music_player_provider.dart';
 import 'song_list_tile.dart';
@@ -115,7 +116,7 @@ class _RecentPlaylistCardState extends State<_RecentPlaylistCard> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '${widget.playlist.songs.length} tracks',
+                  AppLocalizations.of(context)!.librarySongCount(widget.playlist.songs.length),
                   style: const TextStyle(color: Colors.white38, fontSize: 12, fontWeight: FontWeight.w600),
                 ),
               ],
@@ -168,7 +169,7 @@ class _RecentPlaylistCardState extends State<_RecentPlaylistCard> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(playlist.name, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: -0.5), overflow: TextOverflow.ellipsis),
-                          Text('${playlist.songs.length} tracks', style: const TextStyle(color: Colors.white38, fontWeight: FontWeight.bold)),
+                          Text(AppLocalizations.of(context)!.librarySongCount(playlist.songs.length), style: const TextStyle(color: Colors.white38, fontWeight: FontWeight.bold)),
                         ],
                       ),
                     ),

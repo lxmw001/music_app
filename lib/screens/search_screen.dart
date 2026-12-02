@@ -260,12 +260,14 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   Widget _buildResults() {
-    final chips = [
-      'Overview',
-      if (_result.songs.isNotEmpty) 'Songs',
-      if (_result.mixes.isNotEmpty) 'Mixes',
-      if (_result.videos.isNotEmpty) 'Videos',
-      if (_result.artists.isNotEmpty) 'Artists',
+    final l10n = AppLocalizations.of(context)!;
+    // Filter identity keys (unchanged by locale) paired with display labels.
+    final chips = <({String key, String label})>[
+      (key: 'overview', label: l10n.searchOverview),
+      if (_result.songs.isNotEmpty) (key: 'songs', label: l10n.searchTabSongs),
+      if (_result.mixes.isNotEmpty) (key: 'mixes', label: l10n.searchTabMixes),
+      if (_result.videos.isNotEmpty) (key: 'videos', label: l10n.searchVideos),
+      if (_result.artists.isNotEmpty) (key: 'artists', label: l10n.searchTabArtists),
     ];
     return Selector<MusicPlayerProvider, Set<String>>(
       selector: (_, p) {
@@ -282,7 +284,7 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
-  Widget _buildFilterChips(List<String> chips) {
+  Widget _buildFilterChips(List<({String key, String label})> chips) {
     return SizedBox(
       height: 48,
       child: ListView.builder(
@@ -291,20 +293,20 @@ class _SearchScreenState extends State<SearchScreen> {
         itemCount: chips.length,
         itemBuilder: (context, i) {
           final chip = chips[i];
-          final bool isOverview = chip == 'Overview';
+          final bool isOverview = chip.key == 'overview';
           final active = isOverview 
               ? (_activeFilter == null)
-              : (_activeFilter == chip.toLowerCase());
+              : (_activeFilter == chip.key);
           
           final primary = Theme.of(context).colorScheme.primary;
           return Padding(
             padding: const EdgeInsets.only(right: 8),
             child: ChoiceChip(
-              label: Text(chip),
+              label: Text(chip.label),
               selected: active,
               onSelected: (selected) {
                 HapticFeedback.selectionClick();
-                setState(() => _activeFilter = isOverview ? null : chip.toLowerCase());
+                setState(() => _activeFilter = isOverview ? null : chip.key);
               },
               backgroundColor: Colors.white.withValues(alpha: 0.05),
               selectedColor: primary.withValues(alpha: 0.15),
@@ -331,19 +333,19 @@ class _SearchScreenState extends State<SearchScreen> {
             if (_result.songs.isNotEmpty) ...[
               _buildTopResult(_result.songs.first, loadingIds),
               const SizedBox(height: 32),
-              _sectionHeader('Songs'),
+              _sectionHeader(AppLocalizations.of(context)!.searchTabSongs),
               for (var i = 1; i < _result.songs.length && i < 4; i++)
                 AnimatedListItem(index: i, child: _songTile(_result.songs[i], loadingIds)),
               if (_result.songs.length > 4)
-                _seeAllButton('Songs', () => setState(() => _activeFilter = 'songs')),
+                _seeAllButton(AppLocalizations.of(context)!.searchTabSongs, () => setState(() => _activeFilter = 'songs')),
             ],
             if (_result.mixes.isNotEmpty) ...[
               const SizedBox(height: 24),
-              _sectionHeader('Featured Mixes'),
+              _sectionHeader(AppLocalizations.of(context)!.searchFeaturedMixes),
               for (var i = 0; i < _result.mixes.length && i < 3; i++)
                 AnimatedListItem(index: i, child: _songTile(_result.mixes[i], loadingIds)),
               if (_result.mixes.length > 3)
-                _seeAllButton('Mixes', () => setState(() => _activeFilter = 'mixes')),
+                _seeAllButton(AppLocalizations.of(context)!.searchTabMixes, () => setState(() => _activeFilter = 'mixes')),
             ],
             const SizedBox(height: 120),
           ],
@@ -358,7 +360,7 @@ class _SearchScreenState extends State<SearchScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _sectionHeader('Top Result'),
+        _sectionHeader(AppLocalizations.of(context)!.searchTopResult),
         const SizedBox(height: 4),
         AnimatedListItem(
           index: 0,
@@ -399,7 +401,7 @@ class _SearchScreenState extends State<SearchScreen> {
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                           decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.05), borderRadius: BorderRadius.circular(20)),
-                          child: const Text('SONG', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 1.0, color: Colors.white60)),
+                          child: Text(AppLocalizations.of(context)!.searchSongBadge, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 1.0, color: Colors.white60)),
                         ),
                       ],
                     ),

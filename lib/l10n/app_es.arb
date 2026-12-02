@@ -23,6 +23,12 @@
   "libraryNoDownloads": "Sin canciones descargadas.\nToca ↓ en cualquier canción para descargar.",
   "libraryPlayAll": "Reproducir todo",
   "playerNowPlaying": "Reproduciendo",
+  "playerNowPlayingLabel": "Reproduciendo ahora",
+  "playerPlayingFromQueue": "REPRODUCIENDO DE LA LISTA",
+  "playerMoreLike": "MÁS COMO {artist}",
+  "@playerMoreLike": {
+    "placeholders": { "artist": { "type": "String" } }
+  },
   "playerQueue": "A continuación",
   "playerLyrics": "Letra",
   "playerNoLyrics": "No se encontró la letra.",
@@ -90,6 +96,22 @@
   "fastModeStart": "INICIAR FAST MODE",
   "fastModeTagline": "Toca para encontrar tu música perfecta.",
   "youtubeLoginTitle": "Inicia sesión en YouTube",
+  "librarySongCount": "{count} canciones",
+  "@librarySongCount": {
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "libraryNoTracksFound": "No se encontraron canciones",
+  "libraryPlay": "REPRODUCIR",
+  "searchSongBadge": "CANCIÓN",
+  "searchTopResult": "Mejor resultado",
+  "searchFeaturedMixes": "Mezclas destacadas",
+  "searchOverview": "General",
+  "searchVideos": "Videos",
+  "songAddedToQueue": "\"{title}\" añadida a la cola",
+  "@songAddedToQueue": {
+    "placeholders": { "title": { "type": "String" } }
+  },
+  "songRemoveFromLibrary": "Eliminar de la biblioteca",
   "playerNoSong": "No hay canción reproduciéndose",
   "rateLimited": "YouTube limitó las solicitudes — reproduciendo descargas",
   "songs": "{count} canciones",

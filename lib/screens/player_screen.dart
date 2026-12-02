@@ -196,7 +196,7 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
               SafeArea(
                 child: Column(
                   children: [
-                    _buildAppBar(context, song),
+                    _buildAppBar(context, player, song),
                     Expanded(
                       child: AnimatedSwitcher(
                         duration: const Duration(milliseconds: 500),
@@ -220,7 +220,8 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
     );
   }
 
-  Widget _buildAppBar(BuildContext context, song) {
+  Widget _buildAppBar(BuildContext context, MusicPlayerProvider player, song) {
+    final l10n = AppLocalizations.of(context)!;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       child: Row(
@@ -233,17 +234,21 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
           Column(
             children: [
               Text(
-                'PLAYING FROM QUEUE',
+                player.genreRadioLabel != null
+                    ? l10n.playerMoreLike(player.genreRadioLabel!.toUpperCase())
+                    : l10n.playerPlayingFromQueue,
                 style: TextStyle(
                   fontSize: 10,
                   letterSpacing: 2.0,
-                  color: Colors.white.withValues(alpha: 0.4),
+                  color: player.genreRadioLabel != null
+                      ? Colors.white.withValues(alpha: 0.75)
+                      : Colors.white.withValues(alpha: 0.4),
                   fontWeight: FontWeight.w900,
                 ),
               ),
-              const Text(
-                'Now Playing',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+              Text(
+                l10n.playerNowPlayingLabel,
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
               ),
             ],
           ),
@@ -372,7 +377,7 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
           const SizedBox(height: 24),
           _buildWaveformProgressBar(player, song, accentColor),
           const SizedBox(height: 16),
-          _buildMainControls(player, isLoading),
+          _buildMainControls(player, song, isLoading),
           const Spacer(),
         ],
       ),
@@ -418,8 +423,12 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
     );
   }
 
-  Widget _buildMainControls(MusicPlayerProvider player, bool isLoading) {
+  Widget _buildMainControls(MusicPlayerProvider player, song, bool isLoading) {
     final theme = Theme.of(context);
+    // Spinner on play button only while the audio URL is being fetched.
+    // isTransitioning (WebView load) is fast enough that blocking play/pause
+    // is disruptive — keep it only for disabling the next button.
+    final isAudioLoading = player.isLoadingAudio(song.id);
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
@@ -445,10 +454,15 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
           child: Container(
             height: 80, width: 80,
             decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-            child: Icon(
-              player.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-              size: 48, color: Colors.black,
-            ),
+            child: isAudioLoading
+                ? const Padding(
+                    padding: EdgeInsets.all(20),
+                    child: CircularProgressIndicator(strokeWidth: 3, color: Colors.black),
+                  )
+                : Icon(
+                    player.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                    size: 48, color: Colors.black,
+                  ),
           ),
         ),
         IconButton(
@@ -539,7 +553,6 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
               height: _coverStyle == 1 ? 110 : 320,
               child: ClipOval(child: image),
             ),
-            if (isLoading) Container(color: Colors.black54, child: const CircularProgressIndicator(color: Colors.white)),
           ])),
         ),
       );
@@ -552,7 +565,6 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
         borderRadius: BorderRadius.circular(32),
         child: Stack(alignment: Alignment.center, children: [
           image,
-          if (isLoading) Container(color: Colors.black54, child: const CircularProgressIndicator(color: Colors.white)),
         ]),
       ),
     );

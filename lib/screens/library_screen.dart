@@ -21,6 +21,7 @@ class LibraryScreen extends StatefulWidget {
 class _LibraryScreenState extends State<LibraryScreen> with SingleTickerProviderStateMixin {
   final _downloadService = DownloadService();
   late TabController _tabController;
+  late AppLocalizations _l10n;
   
   List<Song> _likedSongs = [];
   List<Song> _downloadedSongs = [];
@@ -91,6 +92,7 @@ class _LibraryScreenState extends State<LibraryScreen> with SingleTickerProvider
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    _l10n = l10n;
     final primaryColor = Theme.of(context).colorScheme.primary;
     
     return Scaffold(
@@ -222,7 +224,7 @@ class _LibraryScreenState extends State<LibraryScreen> with SingleTickerProvider
             size: 16, color: _offlineOnly ? Colors.black : Colors.white60,
           ),
           const SizedBox(width: 6),
-          const Text('OFFLINE', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 1.0)),
+          Text(_l10n.libraryOffline, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 1.0)),
         ],
       ),
       selected: _offlineOnly,
@@ -287,7 +289,7 @@ class _LibraryScreenState extends State<LibraryScreen> with SingleTickerProvider
           child: RefreshIndicator(
             onRefresh: _loadAll,
             child: songs.isEmpty 
-              ? _buildEmptyState(Icons.music_note_rounded, 'No tracks found')
+              ? _buildEmptyState(Icons.music_note_rounded, _l10n.libraryNoTracksFound)
               : ListView.builder(
                   padding: const EdgeInsets.only(bottom: 120, top: 4),
                   physics: const BouncingScrollPhysics(),
@@ -310,7 +312,7 @@ class _LibraryScreenState extends State<LibraryScreen> with SingleTickerProvider
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
       child: Row(
         children: [
-          _statItem(Icons.library_music_rounded, '${songs.length} tracks'),
+          _statItem(Icons.library_music_rounded, _l10n.librarySongCount(songs.length)),
           const SizedBox(width: 16),
           _statItem(Icons.access_time_rounded, durationStr),
         ],
@@ -493,7 +495,7 @@ class _LibraryScreenState extends State<LibraryScreen> with SingleTickerProvider
               ),
             ),
             title: Text(pl.name, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16, letterSpacing: -0.2)),
-            subtitle: Text('${pl.songs.length} tracks', style: const TextStyle(color: Colors.white38, fontSize: 13, fontWeight: FontWeight.bold)),
+            subtitle: Text(_l10n.librarySongCount(pl.songs.length), style: const TextStyle(color: Colors.white38, fontSize: 13, fontWeight: FontWeight.bold)),
             trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white12),
             onTap: () => _showPlaylistDetail(pl),
           ));
@@ -595,7 +597,7 @@ class _LibraryScreenState extends State<LibraryScreen> with SingleTickerProvider
                 style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13, letterSpacing: -0.2),
               ),
               Text(
-                '${artistSongs.length} tracks', 
+                _l10n.librarySongCount(artistSongs.length),
                 style: const TextStyle(color: Colors.white38, fontSize: 11, fontWeight: FontWeight.w900),
               ),
             ],
@@ -717,7 +719,7 @@ class _LibraryScreenState extends State<LibraryScreen> with SingleTickerProvider
           if (_searchQuery.isNotEmpty) 
             Padding(
               padding: const EdgeInsets.only(top: 12.0),
-              child: Text('Try a different search query', style: TextStyle(color: Colors.white.withValues(alpha: 0.1), fontSize: 13, fontWeight: FontWeight.w600)),
+              child: Text(_l10n.libraryTryDifferent, style: TextStyle(color: Colors.white.withValues(alpha: 0.1), fontSize: 13, fontWeight: FontWeight.w600)),
             ),
         ],
       ),
@@ -748,7 +750,7 @@ class _LibraryScreenState extends State<LibraryScreen> with SingleTickerProvider
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(title, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: Colors.white, letterSpacing: -0.5)),
-                        Text('${songs.length} tracks', style: const TextStyle(color: Colors.white38, fontWeight: FontWeight.w800)),
+                        Text(_l10n.librarySongCount(songs.length), style: const TextStyle(color: Colors.white38, fontWeight: FontWeight.w800)),
                       ],
                     ),
                   ),
@@ -817,6 +819,7 @@ class _PlaylistDetailSheetState extends State<_PlaylistDetailSheet> {
   @override
   Widget build(BuildContext context) {
     final playlist = widget.playlist;
+    final l10n = AppLocalizations.of(context)!;
     final primary = Theme.of(context).colorScheme.primary;
 
     return BackdropFilter(
@@ -857,7 +860,7 @@ class _PlaylistDetailSheetState extends State<_PlaylistDetailSheet> {
                       children: [
                         Text(playlist.name, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: Colors.white, letterSpacing: -0.5)),
                         const SizedBox(height: 4),
-                        Text('${playlist.songs.length} tracks', style: const TextStyle(color: Colors.white38, fontWeight: FontWeight.w900)),
+                        Text(l10n.librarySongCount(playlist.songs.length), style: const TextStyle(color: Colors.white38, fontWeight: FontWeight.w900)),
                       ],
                     ),
                   ),
@@ -876,7 +879,7 @@ class _PlaylistDetailSheetState extends State<_PlaylistDetailSheet> {
                         context.read<MusicPlayerProvider>().playSong(playlist.songs.first, queue: playlist.songs);
                       },
                       icon: const Icon(Icons.play_arrow_rounded, color: Colors.black, size: 32),
-                      label: const Text('PLAY', style: TextStyle(color: Colors.black, fontWeight: FontWeight.w900, letterSpacing: 1.0)),
+                      label: Text(l10n.libraryPlay, style: const TextStyle(color: Colors.black, fontWeight: FontWeight.w900, letterSpacing: 1.0)),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: primary,
                         padding: const EdgeInsets.symmetric(vertical: 16),
@@ -985,7 +988,7 @@ class _DownloadAllButtonState extends State<_DownloadAllButton> {
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Downloaded $_completed of ${songs.length} tracks'),
+          content: Text(AppLocalizations.of(context)!.libraryDownloadProgress(_completed, songs.length)),
           behavior: SnackBarBehavior.floating,
         ),
       );

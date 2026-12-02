@@ -80,6 +80,17 @@ class AppLocalizationsEn extends AppLocalizations {
   String get playerNowPlaying => 'Now Playing';
 
   @override
+  String get playerNowPlayingLabel => 'Now Playing';
+
+  @override
+  String get playerPlayingFromQueue => 'PLAYING FROM QUEUE';
+
+  @override
+  String playerMoreLike(String artist) {
+    return 'MORE LIKE $artist';
+  }
+
+  @override
   String get playerQueue => 'Up Next';
 
   @override
@@ -237,6 +248,40 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get youtubeLoginTitle => 'Sign in to YouTube';
+
+  @override
+  String librarySongCount(int count) {
+    return '$count tracks';
+  }
+
+  @override
+  String get libraryNoTracksFound => 'No tracks found';
+
+  @override
+  String get libraryPlay => 'PLAY';
+
+  @override
+  String get searchSongBadge => 'SONG';
+
+  @override
+  String get searchTopResult => 'Top Result';
+
+  @override
+  String get searchFeaturedMixes => 'Featured Mixes';
+
+  @override
+  String get searchOverview => 'Overview';
+
+  @override
+  String get searchVideos => 'Videos';
+
+  @override
+  String songAddedToQueue(String title) {
+    return '\"$title\" added to queue';
+  }
+
+  @override
+  String get songRemoveFromLibrary => 'Remove from Library';
 
   @override
   String get playerNoSong => 'No song playing';

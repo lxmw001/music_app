@@ -80,6 +80,17 @@ class AppLocalizationsEs extends AppLocalizations {
   String get playerNowPlaying => 'Reproduciendo';
 
   @override
+  String get playerNowPlayingLabel => 'Reproduciendo ahora';
+
+  @override
+  String get playerPlayingFromQueue => 'REPRODUCIENDO DE LA LISTA';
+
+  @override
+  String playerMoreLike(String artist) {
+    return 'MÁS COMO $artist';
+  }
+
+  @override
   String get playerQueue => 'A continuación';
 
   @override
@@ -239,6 +250,40 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get youtubeLoginTitle => 'Inicia sesión en YouTube';
+
+  @override
+  String librarySongCount(int count) {
+    return '$count canciones';
+  }
+
+  @override
+  String get libraryNoTracksFound => 'No se encontraron canciones';
+
+  @override
+  String get libraryPlay => 'REPRODUCIR';
+
+  @override
+  String get searchSongBadge => 'CANCIÓN';
+
+  @override
+  String get searchTopResult => 'Mejor resultado';
+
+  @override
+  String get searchFeaturedMixes => 'Mezclas destacadas';
+
+  @override
+  String get searchOverview => 'General';
+
+  @override
+  String get searchVideos => 'Videos';
+
+  @override
+  String songAddedToQueue(String title) {
+    return '\"$title\" añadida a la cola';
+  }
+
+  @override
+  String get songRemoveFromLibrary => 'Eliminar de la biblioteca';
 
   @override
   String get playerNoSong => 'No hay canción reproduciéndose';
