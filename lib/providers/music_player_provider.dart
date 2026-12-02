@@ -97,6 +97,15 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
     _notifyTimer = Timer(_notifyInterval, () {});
   }
 
+  /// Bypasses the 250ms throttle. Use for state changes that must reach
+  /// the UI immediately (play/pause toggling, errors).
+  void _notifyNow() {
+    _notifyTimer?.cancel();
+    _notifyTimer = null;
+    super.notifyListeners();
+    _notifyTimer = Timer(_notifyInterval, () {});
+  }
+
   AuthProvider? _authProvider;
   ThemeProvider? _themeProvider;
   
@@ -326,7 +335,7 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
           _stallTimer = null;
         }
 
-        notifyListeners();
+        _notifyNow();
       });
 
       if (savedNormal != null) {
@@ -995,6 +1004,7 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
       _historyService.savePosition(_currentSong!, pos);
     }
     await _audioHandler.pause();
+    _notifyNow();
   }
 
   @override
@@ -1008,6 +1018,7 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
       return;
     }
     await _audioHandler.play();
+    _notifyNow();
   }
 
   @override
