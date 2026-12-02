@@ -259,13 +259,13 @@ class AudioPlayerHandler extends BaseAudioHandler {
     return super.stop();
   }
 
-  Future<void> setAudioSource(String url, MediaItem item, {String? videoId}) async {
+  Future<void> setAudioSource(String url, MediaItem item, {String? videoId, Duration? start}) async {
     final isLocal = url.startsWith('/') || url.startsWith('file://');
 
     // On Android, route YouTube playback through the WebView IFrame player.
     // This bypasses rqh=1/PO-token restrictions that block direct HTTP streams.
     if (!isLocal && _isAndroid && videoId != null && videoId.isNotEmpty) {
-      debugPrint('[AudioHandler] Using WebView player for $videoId');
+      debugPrint('[AudioHandler] Using WebView player for $videoId (start=${start?.inSeconds ?? 0}s)');
       _usingWebView = true;
       _optimisticPlaying = false;
       _currentVideoId = videoId;
@@ -275,7 +275,10 @@ class AudioPlayerHandler extends BaseAudioHandler {
       // Park the WebView in the overlay window — a covered WebView makes
       // YouTube's embed visibility check fail, pausing playback after ~40s.
       await _webPlayer.ensureOverlay();
-      await _webPlayer.load(videoId, autoplay: true);
+      // Resume support: pass the start offset into the IFrame load itself —
+      // a separate seek() after load races the player's internal state and
+      // gets dropped on a fresh app start.
+      await _webPlayer.load(videoId, start: start, autoplay: true);
       _emitWebViewState();
       return;
     }

@@ -762,8 +762,16 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
     _updateDominantColor(song.imageUrl);
     notifyListeners();
     try {
-      await _audioHandler.setAudioSource(audioUrl, mediaItem, videoId: song.id);
-      if (seekTo != null && seekTo > Duration.zero) {
+      // WebView path: pass the start offset into the IFrame load itself so
+      // the song resumes at the saved position (a post-load seek races the
+      // player on fresh start). Local files keep the explicit seek.
+      final isWebViewUrl = !audioUrl.startsWith('/') && !audioUrl.startsWith('file://') && audioUrl.startsWith('yt:');
+      await _audioHandler.setAudioSource(
+        audioUrl, mediaItem,
+        videoId: song.id,
+        start: isWebViewUrl ? seekTo : null,
+      );
+      if (!isWebViewUrl && seekTo != null && seekTo > Duration.zero) {
         await _audioHandler.seek(seekTo);
       }
       await _audioHandler.play();
