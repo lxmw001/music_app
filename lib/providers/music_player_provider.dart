@@ -1104,12 +1104,56 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
 
   Future<void> _startGenreRadioAsync(List<Song> completedQueue) async {
     final lastSong = completedQueue.last;
-    final serverId = lastSong.serverId.isNotEmpty ? lastSong.serverId : lastSong.id;
+    final playedIds = completedQueue.map((s) => s.id).toSet();
+    // Avoid suggestion clusters around the same artist: exclude every
+    // artist already prominent in the finished playlist.
+    final playedArtists = completedQueue
+        .map((s) => s.artist.toLowerCase().trim())
+        .where((a) => a.isNotEmpty)
+        .toSet();
 
     try {
-      final playedIds = completedQueue.map((s) => s.id).toSet();
-      final suggested = await _serverService.generatePlaylist(serverId, limit: 25);
-      final fresh = suggested.where((s) => !playedIds.contains(s.id)).toList();
+      // 1. Genre-based queries from Gemini (no artist names — e.g.
+      //    "vallenato romantico best songs") searched via the server.
+      List<Song> fresh = [];
+      String label = lastSong.artist;
+      try {
+        final metadata = await _youtubeService.getMetadata(lastSong.title);
+        if (metadata != null && metadata.suggestedQueries.isNotEmpty) {
+          if (metadata.genre.isNotEmpty) label = metadata.genre;
+          for (final query in metadata.suggestedQueries.take(3)) {
+            final result = await _serverService.searchSongs(query);
+            for (final s in result.songs) {
+              if (playedIds.contains(s.id)) continue;
+              if (playedArtists.contains(s.artist.toLowerCase().trim())) continue;
+              if (fresh.any((e) => e.id == s.id)) continue;
+              fresh.add(s);
+            }
+            if (fresh.length >= 15) break;
+          }
+        }
+      } catch (e) {
+        rlog('[GenreRadio] genre search failed: $e');
+      }
+
+      // 2. Fallback: server related-song playlist, minus same-artist songs.
+      if (fresh.length < 5) {
+        final serverId = lastSong.serverId.isNotEmpty ? lastSong.serverId : lastSong.id;
+        final suggested = await _serverService.generatePlaylist(serverId, limit: 25);
+        for (final s in suggested) {
+          if (playedIds.contains(s.id)) continue;
+          if (playedArtists.contains(s.artist.toLowerCase().trim())) continue;
+          if (fresh.any((e) => e.id == s.id)) continue;
+          fresh.add(s);
+        }
+      }
+
+      // 3. Last resort: related songs even if same artist.
+      if (fresh.isEmpty) {
+        final serverId = lastSong.serverId.isNotEmpty ? lastSong.serverId : lastSong.id;
+        final suggested = await _serverService.generatePlaylist(serverId, limit: 25);
+        fresh = suggested.where((s) => !playedIds.contains(s.id)).toList();
+      }
 
       if (fresh.isEmpty) {
         rlog('[GenreRadio] no suggestions returned, falling back');
@@ -1117,7 +1161,8 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
         return;
       }
 
-      _genreRadioLabel = lastSong.artist;
+      fresh.shuffle();
+      _genreRadioLabel = label;
       // Append after the completed playlist so prev button still works.
       _normalQueue = [...completedQueue, ...fresh];
       _normalIndex = completedQueue.length;

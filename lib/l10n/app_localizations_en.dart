@@ -86,8 +86,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get playerPlayingFromQueue => 'PLAYING FROM QUEUE';
 
   @override
-  String playerMoreLike(String artist) {
-    return 'MORE LIKE $artist';
+  String playerMoreLike(String genre) {
+    return '$genre RADIO';
   }
 
   @override
