@@ -238,11 +238,15 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
           final currentQueue = queue;
           final index = currentIndex;
           final queueHasMore = index < currentQueue.length - 1;
+          // Only pre-fetch suggestions for single-song play. Real playlists
+          // (length > 1) transition to genre radio instead.
+          final isSingleSong = currentQueue.length == 1;
           if (duration.inSeconds > 0 &&
               (duration - position).inSeconds <= 10 &&
               !_isFetchingSuggestions &&
               _suggestedSongs.isEmpty &&
-              !queueHasMore) {
+              !queueHasMore &&
+              isSingleSong) {
             _fetchSuggestionsInBackground();
           }
         }
@@ -1052,18 +1056,14 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
         _historyService.saveQueue(_normalQueue, _normalIndex);
       }
       playSong(currentQueue[index], fromQueue: true);
-    } else if (_suggestedSongs.isNotEmpty && currentQueue.length > 1) {
+    } else if (_suggestedSongs.isNotEmpty && currentQueue.length == 1) {
+      // Only use pre-fetched suggestion when playing a single song (no playlist).
+      // For real playlists (length > 1) go straight to genre radio below.
       final next = _suggestedSongs.first;
       _suggestedSongs = [];
-      if (_isFastModeActive) {
-        _vibeQueue.add(next);
-        _vibeIndex = _vibeQueue.length - 1;
-        _historyService.saveVibeQueue(_vibeQueue, _vibeIndex);
-      } else {
-        _normalQueue.add(next);
-        _normalIndex = _normalQueue.length - 1;
-        _historyService.saveQueue(_normalQueue, _normalIndex);
-      }
+      _normalQueue.add(next);
+      _normalIndex = _normalQueue.length - 1;
+      _historyService.saveQueue(_normalQueue, _normalIndex);
       _updateAudioHandlerQueue();
       playSong(next, fromQueue: true);
     } else if (_currentSong != null) {
@@ -1133,13 +1133,15 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
 
       final label = topGenres.first;
       _genreRadioLabel = label;
-      _normalQueue = radioQueue;
-      _normalIndex = 0;
+      // Append radio songs after the completed playlist so previous songs
+      // remain accessible via the prev button / queue panel.
+      _normalQueue = [...completedQueue, ...radioQueue];
+      _normalIndex = completedQueue.length; // first radio song
       _historyService.saveQueue(_normalQueue, _normalIndex);
       _updateAudioHandlerQueue();
       notifyListeners();
 
-      await playSong(radioQueue.first, queue: radioQueue, fromQueue: true);
+      await playSong(radioQueue.first, queue: _normalQueue, fromQueue: true);
     } catch (e) {
       rlog('[GenreRadio] error: $e');
       _fetchAndPlaySuggestion();
