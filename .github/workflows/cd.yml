@@ -43,7 +43,7 @@ jobs:
         run: echo "${{ secrets.KEYSTORE_BASE64 }}" | tr -d ' \n\r' | base64 -d > android/app/music_app.jks
 
       - run: |
-          flutter build apk --release \
+          flutter build apk --release --split-per-abi \
             --dart-define=GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }} \
             --dart-define=APP_VERSION=0.1.0+${{ github.run_number }}
         env:
@@ -52,10 +52,17 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
 
+      - name: Rename APKs with version
+        run: |
+          cd build/app/outputs/flutter-apk
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            mv "app-${abi}-release.apk" "musicapp-${abi}-v0.1.0+${{ github.run_number }}.apk"
+          done
+
       - uses: actions/upload-artifact@v4
         with:
           name: release-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: build/app/outputs/flutter-apk/musicapp-*.apk
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -63,7 +70,7 @@ jobs:
           tag_name: v0.1.0+${{ github.run_number }}
           name: Release v0.1.0+${{ github.run_number }}
           generate_release_notes: true
-          files: build/app/outputs/flutter-apk/app-release.apk
+          files: build/app/outputs/flutter-apk/musicapp-*.apk
 
       - name: Delete old releases (keep latest 5)
         uses: dev-drprasad/delete-older-releases@v0.3.4
