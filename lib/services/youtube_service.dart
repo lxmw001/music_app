@@ -338,17 +338,24 @@ class YouTubeService {
       final results = <Song>[];
       for (final artist in topArtists) {
         final limit = (maxResults / topArtists.length).ceil();
-        try {
-          final videos = await _gateway.search('$artist music', limit: limit + 2);
-          results.addAll(
-            videos.where((v) => !likedIds.contains(v.id.value)).take(limit).map(_videoToSong),
-          );
-        } catch (e) {
-          // youtube_explode throws FormatException when any result on the page is a
-          // past livestream ("Streamed … ago" instead of a view count). Appending
-          // "music" to the query reduces livestream results; if it still fails, skip.
-          rlog('[YouTubeService.getSuggestionsFromHistory] search "$artist" failed: $e');
+        // youtube_explode throws FormatException when a result on the page is a
+        // past livestream ("Streamed … ago" instead of a view count).
+        // Try two progressively safer queries before giving up.
+        final queries = ['$artist music', '$artist best songs'];
+        bool succeeded = false;
+        for (final query in queries) {
+          try {
+            final videos = await _gateway.search(query, limit: limit + 2);
+            results.addAll(
+              videos.where((v) => !likedIds.contains(v.id.value)).take(limit).map(_videoToSong),
+            );
+            succeeded = true;
+            break;
+          } catch (e) {
+            rlog('[YouTubeService.getSuggestionsFromHistory] search "$query" failed: $e');
+          }
         }
+        if (!succeeded) rlog('[YouTubeService.getSuggestionsFromHistory] all queries failed for "$artist", skipping');
       }
       return (results..shuffle()).take(maxResults).toList();
     }, [], tag: 'YouTubeService.getSuggestionsFromHistory');
