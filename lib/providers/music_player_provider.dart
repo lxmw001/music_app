@@ -693,6 +693,7 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
       _genreRadioLabel = null; // reset when user starts a new song manually
 
       if (queue != null) {
+        _radioOriginSong = null; // playlist play — radio seeds from last song
         _normalQueue = queue;
         _normalIndex = _normalQueue.indexWhere((s) => s.id == song.id);
         if (_normalIndex < 0) _normalIndex = 0;
@@ -705,10 +706,16 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
         _isSeeding = false;
         _pendingSeedQueries = [];
         _usedSeedQueries.clear();
+        // Remember the manual pick: the first genre radio after the
+        // generated playlist finishes uses THIS song's genre.
+        _radioOriginSong = song;
+        rlog('[AutoPlaylist] manual pick: "${song.title}" (${song.artist}) '
+            'genres=${song.genres} — radio will use this seed');
 
         Future.delayed(const Duration(seconds: 5), () {
             if (!_isFastModeActive && !_isHandlingStreamFailure && (_currentPlayRequestId == song.id || _currentSong?.id == song.id)) {
               _youtubeService.generatePlaylist(song, search: searchQuery).then((playlist) {
+              rlog('[AutoPlaylist] server returned ${playlist.length} songs for seed "${song.title}"');
               if (playlist.isEmpty) return;
               if (!_isFastModeActive && _currentSong?.id == song.id) {
                 _normalQueue = [song, ...playlist];
@@ -720,6 +727,8 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
                 _pendingPlaylistLikedCount = 0;
                 _updateAudioHandlerQueue();
                 notifyListeners();
+                rlog('[AutoPlaylist] queue populated: $_normalQueue.length songs, '
+                    'name="$plName" — genre radio fires when it finishes');
               }
             });
           }
@@ -1117,6 +1126,12 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
     }
   }
 
+  /// The manually picked song that seeded the current auto-playlist.
+  /// The FIRST genre radio after it finishes uses THIS song's genre;
+  /// subsequent radios use the last song of the previous radio so the
+  /// genre evolves and results differ.
+  Song? _radioOriginSong;
+
   /// Called when a playlist finishes. Fetches suggested songs based on the
   /// last song played and continues playback.
   void _startGenreRadio(List<Song> completedQueue) {
@@ -1124,7 +1139,27 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
   }
 
   Future<void> _startGenreRadioAsync(List<Song> completedQueue) async {
-    final lastSong = completedQueue.last;
+    rlog('[GenreRadio] playlist finished — ${completedQueue.length} songs, '
+        'first: "${completedQueue.first.title}", last: "${completedQueue.last.title}"');
+
+    final isFirstRadio = _radioOriginSong != null &&
+        completedQueue.isNotEmpty &&
+        completedQueue.first.id == _radioOriginSong!.id;
+
+    // Seed song: the manual pick for the first radio, the last song for
+    // subsequent ones (its genre drives the next search).
+    final Song seed;
+    if (isFirstRadio) {
+      seed = _radioOriginSong!;
+      _radioOriginSong = null;
+      rlog('[GenreRadio] FIRST radio — using genre of manually picked seed: '
+          '"${seed.title}" (${seed.artist}) genres=${seed.genres}');
+    } else {
+      seed = completedQueue.last;
+      rlog('[GenreRadio] subsequent radio — using genre of last song: '
+          '"${seed.title}" (${seed.artist}) genres=${seed.genres}');
+    }
+
     final playedIds = completedQueue.map((s) => s.id).toSet();
     // Avoid suggestion clusters around the same artist: exclude every
     // artist already prominent in the finished playlist.
@@ -1133,54 +1168,54 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
         .where((a) => a.isNotEmpty)
         .toSet();
 
-    // Genre label: most frequent genre tag across the completed playlist.
-    final genreCount = <String, int>{};
-    for (final s in completedQueue) {
-      for (final g in s.genres) {
-        final key = g.trim();
-        if (key.isNotEmpty) genreCount[key] = (genreCount[key] ?? 0) + 1;
-      }
-    }
-    String label = lastSong.artist;
-    if (genreCount.isNotEmpty) {
-      label = (genreCount.entries.toList()
-            ..sort((a, b) => b.value.compareTo(a.value)))
-          .first
-          .key;
-    }
+    final seedGenre = seed.genres.isNotEmpty ? seed.genres.first.trim() : '';
+    final label = seedGenre.isNotEmpty ? seedGenre : seed.artist;
+    rlog('[GenreRadio] genre="$seedGenre", '
+        '${playedIds.length} played ids, ${playedArtists.length} played artists to filter');
 
     try {
-      // Server generatePlaylist is genre-first now (searches '<genre> best
-      // songs'). Fresh search-youtube queries take 27-40s on the server —
-      // too slow for instant auto-advance, so we don't call them here.
-      final serverId = lastSong.serverId.isNotEmpty ? lastSong.serverId : lastSong.id;
+      // Server generatePlaylist is genre-first (searches '<genre> best
+      // songs' pivoting on the SEED song's genre). Fresh search-youtube
+      // queries take 27-40s server-side — too slow for auto-advance.
+      final serverId = seed.serverId.isNotEmpty ? seed.serverId : seed.id;
+      rlog('[GenreRadio] requesting playlist for seed serverId=$serverId');
       final suggested = await _serverService.generatePlaylist(serverId, limit: 25);
-      var fresh = suggested.where((s) =>
+      rlog('[GenreRadio] server returned ${suggested.length} songs');
+
+      final fresh = suggested.where((s) =>
           !playedIds.contains(s.id) &&
           !playedArtists.contains(s.artist.toLowerCase().trim())
       ).toList();
+      rlog('[GenreRadio] after played/artist filter: ${fresh.length} songs '
+          '(${suggested.length - fresh.length} filtered out)');
 
       // Last resort: allow same-artist related songs rather than nothing.
+      var radioSongs = fresh;
       if (fresh.isEmpty) {
-        fresh = suggested.where((s) => !playedIds.contains(s.id)).toList();
+        radioSongs = suggested.where((s) => !playedIds.contains(s.id)).toList();
+        rlog('[GenreRadio] same-artist filter left nothing — using ${radioSongs.length} unfiltered');
       }
 
-      if (fresh.isEmpty) {
-        rlog('[GenreRadio] no suggestions returned, falling back');
+      if (radioSongs.isEmpty) {
+        rlog('[GenreRadio] no suggestions returned, falling back to _fetchAndPlaySuggestion');
         _fetchAndPlaySuggestion();
         return;
       }
 
-      fresh.shuffle();
+      radioSongs.shuffle();
       _genreRadioLabel = label;
       // Append after the completed playlist so prev button still works.
-      _normalQueue = [...completedQueue, ...fresh];
+      _normalQueue = [...completedQueue, ...radioSongs];
       _normalIndex = completedQueue.length;
       _historyService.saveQueue(_normalQueue, _normalIndex);
       _updateAudioHandlerQueue();
       notifyListeners();
 
-      await playSong(fresh.first, queue: _normalQueue, fromQueue: true);
+      rlog('[GenreRadio] label="$label", ${radioSongs.length} radio songs queued '
+          '(queue total: ${_normalQueue.length}), starting "${radioSongs.first.title}" '
+          'by ${radioSongs.first.artist}');
+
+      await playSong(radioSongs.first, queue: _normalQueue, fromQueue: true);
     } catch (e) {
       rlog('[GenreRadio] error: $e');
       _fetchAndPlaySuggestion();
