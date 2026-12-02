@@ -434,8 +434,22 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
     }
   }
 
+  // Palette results keyed by image URL — avoids re-decoding + quantizing
+  // the thumbnail on the main isolate for every song change.
+  static final _dominantColorCache = <String, Color?>{};
+  static const _dominantColorCacheMax = 40;
+
   Future<void> _updateDominantColor(String? imageUrl) async {
     if (imageUrl == null || imageUrl.isEmpty) return;
+    if (_dominantColorCache.containsKey(imageUrl)) {
+      final cached = _dominantColorCache[imageUrl];
+      if (cached != null) {
+        _dominantColor = cached;
+        _themeProvider?.updateAdaptiveColor(cached);
+        notifyListeners();
+      }
+      return;
+    }
     try {
       final generator = await PaletteGenerator.fromImageProvider(
         NetworkImage(imageUrl),
@@ -445,6 +459,11 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
       final color = generator.vibrantColor?.color ?? 
                     generator.lightVibrantColor?.color ?? 
                     generator.dominantColor?.color;
+
+      if (_dominantColorCache.length >= _dominantColorCacheMax) {
+        _dominantColorCache.remove(_dominantColorCache.keys.first);
+      }
+      _dominantColorCache[imageUrl] = color;
 
       _dominantColor = color;
       if (_dominantColor != null && _themeProvider != null) {
