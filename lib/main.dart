@@ -29,11 +29,6 @@ void main() async {
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   
   if (defaultTargetPlatform == TargetPlatform.android) {
-    // NOTE: just_audio_media_kit (MPV) cannot connect to just_audio's Dart
-    // HttpServer proxy on Android. Using native ExoPlayer + YouTube IFrame
-    // WebView player instead.
-    // JustAudioMediaKit.ensureInitialized(android: true);
-
     // Initialize YouTube WebView player for background audio playback
     await YouTubeWebPlayer.instance.ensureReady();
   }
