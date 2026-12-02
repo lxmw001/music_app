@@ -26,6 +26,7 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
   String? _downloadedPath;
 
   late final AnimationController _rotationController;
+  late final AnimationController _bgAnimationController;
   late final AnimationController _pulseController;
   
   Offset _tiltOffset = Offset.zero;
@@ -43,6 +44,10 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
       vsync: this,
       duration: const Duration(seconds: 20),
     );
+    _bgAnimationController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 60),
+    )..repeat(reverse: true);
     
     _pulseController = AnimationController(
       vsync: this,
@@ -55,6 +60,7 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
   @override
   void dispose() {
     _rotationController.dispose();
+    _bgAnimationController.dispose();
     _pulseController.dispose();
     super.dispose();
   }
@@ -129,45 +135,45 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
         return Scaffold(
           body: Stack(
             children: [
-              // 1. Cinematic Background (static).
-              // Was: animated scale/rotate behind a sigma-60 BackdropFilter —
-              // forced a full-screen re-blur every frame (30-80 frame drops).
-              // Now the blur is baked into the image via ImageFiltered, which
-              // the raster cache handles once per song.
-              RepaintBoundary(
-                child: ImageFiltered(
-                  imageFilter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
-                  child: Transform.scale(
-                    scale: 1.2,
-                    child: Image.network(
-                      song.imageUrl,
-                      fit: BoxFit.cover,
-                      width: double.infinity,
-                      height: double.infinity,
-                      errorBuilder: (_, __, ___) => Container(color: Colors.black),
+              // 1. Cinematic Background with Pulse
+              AnimatedBuilder(
+                animation: _bgAnimationController,
+                builder: (context, child) {
+                  return Transform.scale(
+                    scale: 1.2 + (_bgAnimationController.value * 0.15),
+                    child: Transform.rotate(
+                      angle: _bgAnimationController.value * 0.05,
+                      child: child,
                     ),
-                  ),
+                  );
+                },
+                child: Image.network(
+                  song.imageUrl,
+                  fit: BoxFit.cover,
+                  width: double.infinity,
+                  height: double.infinity,
+                  errorBuilder: (_, __, ___) => Container(color: Colors.black),
                 ),
               ),
-              // Gradient scrim (cheap, repaints only on song change)
-              Positioned.fill(
-                child: Container(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Colors.black.withValues(alpha: 0.4),
-                        Colors.black.withValues(alpha: 0.7),
-                        Colors.black.withValues(alpha: 0.9),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              // Particles above the blur — sharp instead of smeared, and no
-              // longer invalidating a blur layer every frame
               FloatingParticles(color: accentColor),
+              Positioned.fill(
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 60, sigmaY: 60),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.black.withValues(alpha: 0.4),
+                          Colors.black.withValues(alpha: 0.7),
+                          Colors.black.withValues(alpha: 0.9),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
               // Dynamic Aura Pulse using normalized accent color
               AnimatedBuilder(
                 animation: _pulseController,
