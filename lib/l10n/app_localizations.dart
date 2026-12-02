@@ -236,6 +236,24 @@ abstract class AppLocalizations {
   /// **'Now Playing'**
   String get playerNowPlaying;
 
+  /// No description provided for @playerNowPlayingLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Now Playing'**
+  String get playerNowPlayingLabel;
+
+  /// No description provided for @playerPlayingFromQueue.
+  ///
+  /// In en, this message translates to:
+  /// **'PLAYING FROM QUEUE'**
+  String get playerPlayingFromQueue;
+
+  /// No description provided for @playerMoreLike.
+  ///
+  /// In en, this message translates to:
+  /// **'MORE LIKE {artist}'**
+  String playerMoreLike(String artist);
+
   /// No description provided for @playerQueue.
   ///
   /// In en, this message translates to:
@@ -535,6 +553,66 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Sign in to YouTube'**
   String get youtubeLoginTitle;
+
+  /// No description provided for @librarySongCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} tracks'**
+  String librarySongCount(int count);
+
+  /// No description provided for @libraryNoTracksFound.
+  ///
+  /// In en, this message translates to:
+  /// **'No tracks found'**
+  String get libraryNoTracksFound;
+
+  /// No description provided for @libraryPlay.
+  ///
+  /// In en, this message translates to:
+  /// **'PLAY'**
+  String get libraryPlay;
+
+  /// No description provided for @searchSongBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'SONG'**
+  String get searchSongBadge;
+
+  /// No description provided for @searchTopResult.
+  ///
+  /// In en, this message translates to:
+  /// **'Top Result'**
+  String get searchTopResult;
+
+  /// No description provided for @searchFeaturedMixes.
+  ///
+  /// In en, this message translates to:
+  /// **'Featured Mixes'**
+  String get searchFeaturedMixes;
+
+  /// No description provided for @searchOverview.
+  ///
+  /// In en, this message translates to:
+  /// **'Overview'**
+  String get searchOverview;
+
+  /// No description provided for @searchVideos.
+  ///
+  /// In en, this message translates to:
+  /// **'Videos'**
+  String get searchVideos;
+
+  /// No description provided for @songAddedToQueue.
+  ///
+  /// In en, this message translates to:
+  /// **'\"{title}\" added to queue'**
+  String songAddedToQueue(String title);
+
+  /// No description provided for @songRemoveFromLibrary.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove from Library'**
+  String get songRemoveFromLibrary;
 
   /// No description provided for @playerNoSong.
   ///

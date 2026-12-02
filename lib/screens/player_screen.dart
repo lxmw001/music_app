@@ -221,6 +221,7 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
   }
 
   Widget _buildAppBar(BuildContext context, MusicPlayerProvider player, song) {
+    final l10n = AppLocalizations.of(context)!;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       child: Row(
@@ -234,8 +235,8 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
             children: [
               Text(
                 player.genreRadioLabel != null
-                    ? 'MORE LIKE ${player.genreRadioLabel!.toUpperCase()}'
-                    : 'PLAYING FROM QUEUE',
+                    ? l10n.playerMoreLike(player.genreRadioLabel!.toUpperCase())
+                    : l10n.playerPlayingFromQueue,
                 style: TextStyle(
                   fontSize: 10,
                   letterSpacing: 2.0,
@@ -245,9 +246,9 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
                   fontWeight: FontWeight.w900,
                 ),
               ),
-              const Text(
-                'Now Playing',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+              Text(
+                l10n.playerNowPlayingLabel,
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
               ),
             ],
           ),

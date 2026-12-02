@@ -23,6 +23,12 @@
   "libraryNoDownloads": "No downloaded songs yet.\nTap ↓ on any song to download.",
   "libraryPlayAll": "Play All",
   "playerNowPlaying": "Now Playing",
+  "playerNowPlayingLabel": "Now Playing",
+  "playerPlayingFromQueue": "PLAYING FROM QUEUE",
+  "playerMoreLike": "MORE LIKE {artist}",
+  "@playerMoreLike": {
+    "placeholders": { "artist": { "type": "String" } }
+  },
   "playerQueue": "Up Next",
   "playerLyrics": "Lyrics",
   "playerNoLyrics": "No lyrics found.",
@@ -90,6 +96,22 @@
   "fastModeStart": "START FAST MODE",
   "fastModeTagline": "Tap to find your perfect music match.",
   "youtubeLoginTitle": "Sign in to YouTube",
+  "librarySongCount": "{count} tracks",
+  "@librarySongCount": {
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "libraryNoTracksFound": "No tracks found",
+  "libraryPlay": "PLAY",
+  "searchSongBadge": "SONG",
+  "searchTopResult": "Top Result",
+  "searchFeaturedMixes": "Featured Mixes",
+  "searchOverview": "Overview",
+  "searchVideos": "Videos",
+  "songAddedToQueue": "\"{title}\" added to queue",
+  "@songAddedToQueue": {
+    "placeholders": { "title": { "type": "String" } }
+  },
+  "songRemoveFromLibrary": "Remove from Library",
   "playerNoSong": "No song playing",
   "rateLimited": "YouTube rate limited — playing downloaded songs",
   "songs": "{count} songs",

@@ -92,7 +92,7 @@ class _SongListTileState extends State<SongListTile> with SingleTickerProviderSt
               player.addSuggestedToQueue(widget.song);
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
-                  content: Text('"${widget.song.title}" added to queue'),
+                  content: Text(AppLocalizations.of(context)!.songAddedToQueue(widget.song.title)),
                   behavior: SnackBarBehavior.floating,
                   duration: const Duration(seconds: 1),
                 ),
@@ -248,7 +248,7 @@ class _SongListTileState extends State<SongListTile> with SingleTickerProviderSt
             children: [
               ListTile(
                 leading: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),
-                title: const Text('Remove from Library', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+                title: Text(AppLocalizations.of(context)!.songRemoveFromLibrary, style: const TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
                 onTap: () {
                   Navigator.pop(ctx);
                   widget.onRemove?.call();
