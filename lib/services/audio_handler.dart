@@ -127,12 +127,13 @@ class AudioPlayerHandler extends BaseAudioHandler {
       debugPrint('[AudioHandler] WebView error: $error');
       if (!_usingWebView) return;
       // Error format: "code:message"
-      // 101/150/152 = embedding disabled; 5 = video not found / unavailable
-      // All are unrecoverable for this video — skip to next.
+      // All error codes are unrecoverable for this video — emit stopped state
+      // first so the UI reflects playing=false, then skip to next.
       final code = int.tryParse(error.split(':').first);
       final vid = _currentVideoId;
       if (vid != null) {
         debugPrint('[AudioHandler] Unplayable video $vid (error $code), skipping');
+        _emitWebViewStatePlaying(false);
         _usingWebView = false;
         onEmbeddingError?.call(vid);
       }
