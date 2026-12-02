@@ -234,7 +234,7 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
             children: [
               Text(
                 player.genreRadioLabel != null
-                    ? '${player.genreRadioLabel!.toUpperCase()} RADIO'
+                    ? 'MORE LIKE ${player.genreRadioLabel!.toUpperCase()}'
                     : 'PLAYING FROM QUEUE',
                 style: TextStyle(
                   fontSize: 10,

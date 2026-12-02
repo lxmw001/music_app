@@ -1077,97 +1077,37 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
     }
   }
 
-  /// Called when a playlist finishes. Extracts the dominant genre(s) from the
-  /// queue, then fetches trending songs in that genre and plays them.
+  /// Called when a playlist finishes. Fetches suggested songs based on the
+  /// last song played and continues playback.
   void _startGenreRadio(List<Song> completedQueue) {
     Future.microtask(() => _startGenreRadioAsync(completedQueue));
   }
 
   Future<void> _startGenreRadioAsync(List<Song> completedQueue) async {
-    // 1. Count genres across the queue.
-    final genreCount = <String, int>{};
-    for (final song in completedQueue) {
-      for (final g in song.genres) {
-        final key = g.trim();
-        if (key.isNotEmpty) genreCount[key] = (genreCount[key] ?? 0) + 1;
-      }
-    }
-
-    List<String> topGenres = (genreCount.entries.toList()
-          ..sort((a, b) => b.value.compareTo(a.value)))
-        .map((e) => e.key)
-        .take(2)
-        .toList();
-
-    // 2. Fallback: ask Gemini about the last song if no genre tags.
-    // Gemini returns both a genre name and ready-made search queries.
-    List<String> geminiQueries = [];
-    if ((_currentSong != null) && (topGenres.isEmpty || true)) {
-      try {
-        final metadata = await _youtubeService.getMetadata(_currentSong!.title);
-        if (metadata != null) {
-          if (topGenres.isEmpty && metadata.genre.isNotEmpty) {
-            topGenres = [metadata.genre];
-          }
-          geminiQueries = metadata.suggestedQueries;
-        }
-      } catch (e) {
-        rlog('[GenreRadio] Gemini fallback failed: $e');
-      }
-    }
-
-    if (topGenres.isEmpty && geminiQueries.isEmpty) {
-      rlog('[GenreRadio] no genre detected, falling back to suggestion');
-      _fetchAndPlaySuggestion();
-      return;
-    }
-
-    rlog('[GenreRadio] Starting genre radio for: $topGenres queries: $geminiQueries');
+    final lastSong = completedQueue.last;
+    final serverId = lastSong.serverId.isNotEmpty ? lastSong.serverId : lastSong.id;
+    rlog('[GenreRadio] fetching suggestions based on: ${lastSong.title}');
 
     try {
-      List<Song> songs = [];
-
-      // Prefer Gemini's search queries — they are genre-biased and avoid
-      // artist-specific results (e.g. "vallenato romantico best songs").
-      // Fall back to a plain genre query if Gemini had no queries.
-      final queries = geminiQueries.isNotEmpty
-          ? geminiQueries.take(3).toList()
-          : topGenres.map((g) => '$g best songs').toList();
-
       final playedIds = completedQueue.map((s) => s.id).toSet();
-      for (final query in queries) {
-        try {
-          final result = await _serverService.searchSongs(query);
-          final fresh = result.songs.where((s) => !playedIds.contains(s.id)).toList();
-          for (final s in fresh) {
-            if (!songs.any((e) => e.id == s.id)) songs.add(s);
-          }
-          if (songs.length >= 15) break;
-        } catch (e) {
-          rlog('[GenreRadio] search "$query" failed: $e');
-        }
-      }
+      final suggested = await _serverService.generatePlaylist(serverId, limit: 25);
+      final fresh = suggested.where((s) => !playedIds.contains(s.id)).toList();
 
-      if (songs.isEmpty) {
-        rlog('[GenreRadio] search returned no songs, falling back');
+      if (fresh.isEmpty) {
+        rlog('[GenreRadio] no suggestions returned, falling back');
         _fetchAndPlaySuggestion();
         return;
       }
 
-      songs.shuffle();
-      final radioQueue = songs.take(20).toList();
-
-      final label = topGenres.first;
-      _genreRadioLabel = label;
-      // Append radio songs after the completed playlist so previous songs
-      // remain accessible via the prev button / queue panel.
-      _normalQueue = [...completedQueue, ...radioQueue];
-      _normalIndex = completedQueue.length; // first radio song
+      _genreRadioLabel = lastSong.artist;
+      // Append after the completed playlist so prev button still works.
+      _normalQueue = [...completedQueue, ...fresh];
+      _normalIndex = completedQueue.length;
       _historyService.saveQueue(_normalQueue, _normalIndex);
       _updateAudioHandlerQueue();
       notifyListeners();
 
-      await playSong(radioQueue.first, queue: _normalQueue, fromQueue: true);
+      await playSong(fresh.first, queue: _normalQueue, fromQueue: true);
     } catch (e) {
       rlog('[GenreRadio] error: $e');
       _fetchAndPlaySuggestion();
