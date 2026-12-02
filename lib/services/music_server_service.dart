@@ -118,7 +118,11 @@ class MusicServerService {
     if (search != null && search.isNotEmpty) path += '&search=${Uri.encodeComponent(search)}';
     
     try {
-      final data = await _api.get(path);
+      // Fresh generation runs a YouTube search + Gemini classification —
+      // ~14s server-side. The default 15s ApiService timeout made this
+      // fail most of the time, killing both the manual-pick auto-playlist
+      // and the post-playlist genre radio.
+      final data = await _api.get(path, timeout: const Duration(seconds: 40));
       final List songs = data is List ? data : (data['songs'] as List? ?? []);
       return _mapSongs(songs);
     } catch (e) {
