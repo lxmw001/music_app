@@ -1105,7 +1105,6 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
   Future<void> _startGenreRadioAsync(List<Song> completedQueue) async {
     final lastSong = completedQueue.last;
     final serverId = lastSong.serverId.isNotEmpty ? lastSong.serverId : lastSong.id;
-    rlog('[GenreRadio] fetching suggestions based on: ${lastSong.title}');
 
     try {
       final playedIds = completedQueue.map((s) => s.id).toSet();

@@ -379,7 +379,6 @@ class YouTubeService {
   Future<String> getPlayableAudioPath(String videoId, {String serverId = '', Song? song}) async {
     final downloadedPath = await _downloadService.getDownloadedPathById(videoId);
     if (downloadedPath != null) {
-      print('[YouTubeService] using downloaded file for $videoId');
       return downloadedPath;
     }
 
@@ -407,10 +406,6 @@ class YouTubeService {
       if (cachedPath != null) return cachedPath;
       try {
         url = await getAudioUrl(videoId);
-        if (url != null && url.isNotEmpty) {
-          final uri = Uri.tryParse(url);
-          rlog('[YouTubeService] fresh url ip=${uri?.queryParameters['ip']} c=${uri?.queryParameters['c']}');
-        }
       } catch (e) {
         rlog('[YouTubeService] getAudioUrl failed for $videoId: $e');
       }
