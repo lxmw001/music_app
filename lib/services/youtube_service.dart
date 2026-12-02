@@ -338,9 +338,24 @@ class YouTubeService {
       final results = <Song>[];
       for (final artist in topArtists) {
         final limit = (maxResults / topArtists.length).ceil();
-        // youtube_explode throws FormatException when a result on the page is a
-        // past livestream ("Streamed … ago" instead of a view count).
-        // Try two progressively safer queries before giving up.
+        // 1. Server search (InnerTube from Cloud Run) — its parser doesn't
+        //    choke on livestream view counts like youtube_explode does.
+        try {
+          final serverResult = await _server.searchSongs('$artist music');
+          final songs = serverResult.songs
+              .where((s) => !likedIds.contains(s.id))
+              .take(limit)
+              .toList();
+          if (songs.isNotEmpty) {
+            results.addAll(songs);
+            continue;
+          }
+        } catch (e) {
+          rlog('[YouTubeService.getSuggestionsFromHistory] server search "$artist" failed: $e');
+        }
+
+        // 2. Fallback: device-side youtube_explode. Throws FormatException
+        //    when a result is a past livestream; retry with a safer query.
         final queries = ['$artist music', '$artist best songs'];
         bool succeeded = false;
         for (final query in queries) {
