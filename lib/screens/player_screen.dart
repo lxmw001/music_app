@@ -376,7 +376,7 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
           const SizedBox(height: 24),
           _buildWaveformProgressBar(player, song, accentColor),
           const SizedBox(height: 16),
-          _buildMainControls(player, isLoading),
+          _buildMainControls(player, song, isLoading),
           const Spacer(),
         ],
       ),
@@ -422,8 +422,12 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
     );
   }
 
-  Widget _buildMainControls(MusicPlayerProvider player, bool isLoading) {
+  Widget _buildMainControls(MusicPlayerProvider player, song, bool isLoading) {
     final theme = Theme.of(context);
+    // Spinner on play button only while the audio URL is being fetched.
+    // isTransitioning (WebView load) is fast enough that blocking play/pause
+    // is disruptive — keep it only for disabling the next button.
+    final isAudioLoading = player.isLoadingAudio(song.id);
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
@@ -449,7 +453,7 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
           child: Container(
             height: 80, width: 80,
             decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-            child: isLoading
+            child: isAudioLoading
                 ? const Padding(
                     padding: EdgeInsets.all(20),
                     child: CircularProgressIndicator(strokeWidth: 3, color: Colors.black),
