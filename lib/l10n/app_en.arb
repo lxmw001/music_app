@@ -25,9 +25,9 @@
   "playerNowPlaying": "Now Playing",
   "playerNowPlayingLabel": "Now Playing",
   "playerPlayingFromQueue": "PLAYING FROM QUEUE",
-  "playerMoreLike": "MORE LIKE {artist}",
+  "playerMoreLike": "{genre} RADIO",
   "@playerMoreLike": {
-    "placeholders": { "artist": { "type": "String" } }
+    "placeholders": { "genre": { "type": "String" } }
   },
   "playerQueue": "Up Next",
   "playerLyrics": "Lyrics",

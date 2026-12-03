@@ -396,6 +396,15 @@ class MockMusicServerService extends _i1.Mock
   }
 
   @override
+  String get baseUrl => (super.noSuchMethod(
+        Invocation.getter(#baseUrl),
+        returnValue: _i7.dummyValue<String>(
+          this,
+          Invocation.getter(#baseUrl),
+        ),
+      ) as String);
+
+  @override
   _i6.Future<_i4.MusicSearchResult> searchSongs(
     String? query, {
     bool? force = false,
@@ -500,6 +509,7 @@ class MockMusicServerService extends _i1.Mock
     String? id, {
     int? limit = 30,
     String? search,
+    bool? genreFirst = false,
   }) =>
       (super.noSuchMethod(
         Invocation.method(
@@ -508,6 +518,7 @@ class MockMusicServerService extends _i1.Mock
           {
             #limit: limit,
             #search: search,
+            #genreFirst: genreFirst,
           },
         ),
         returnValue: _i6.Future<List<_i4.Song>>.value(<_i4.Song>[]),

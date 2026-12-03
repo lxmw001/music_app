@@ -434,8 +434,24 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
     }
   }
 
+  // Palette results keyed by image URL — avoids re-decoding + quantizing
+  // the thumbnail on the main isolate for every song change.
+  static final _dominantColorCache = <String, Color?>{};
+
   Future<void> _updateDominantColor(String? imageUrl) async {
     if (imageUrl == null || imageUrl.isEmpty) return;
+    // Palette extraction decodes the thumbnail on the main isolate — cache
+    // by URL so repeat songs / restored queues don't re-decode (memory
+    // pressure was visible as scudo allocator exhaustion + frame drops).
+    if (_dominantColorCache.containsKey(imageUrl)) {
+      final cached = _dominantColorCache[imageUrl];
+      if (cached != null) {
+        _dominantColor = cached;
+        _themeProvider?.updateAdaptiveColor(cached);
+        notifyListeners();
+      }
+      return;
+    }
     try {
       final generator = await PaletteGenerator.fromImageProvider(
         NetworkImage(imageUrl),
@@ -445,6 +461,11 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
       final color = generator.vibrantColor?.color ?? 
                     generator.lightVibrantColor?.color ?? 
                     generator.dominantColor?.color;
+
+      if (_dominantColorCache.length >= 40) {
+        _dominantColorCache.remove(_dominantColorCache.keys.first);
+      }
+      _dominantColorCache[imageUrl] = color;
 
       _dominantColor = color;
       if (_dominantColor != null && _themeProvider != null) {
@@ -684,10 +705,13 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
         _isSeeding = false;
         _pendingSeedQueries = [];
         _usedSeedQueries.clear();
+        rlog('[AutoPlaylist] manual pick: "${song.title}" (${song.artist}) '
+            'genres=${song.genres}');
 
         Future.delayed(const Duration(seconds: 5), () {
             if (!_isFastModeActive && !_isHandlingStreamFailure && (_currentPlayRequestId == song.id || _currentSong?.id == song.id)) {
               _youtubeService.generatePlaylist(song, search: searchQuery).then((playlist) {
+              rlog('[AutoPlaylist] server returned ${playlist.length} songs for seed "${song.title}"');
               if (playlist.isEmpty) return;
               if (!_isFastModeActive && _currentSong?.id == song.id) {
                 _normalQueue = [song, ...playlist];
@@ -699,6 +723,8 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
                 _pendingPlaylistLikedCount = 0;
                 _updateAudioHandlerQueue();
                 notifyListeners();
+                rlog('[AutoPlaylist] queue populated: $_normalQueue.length songs, '
+                    'name="$plName" — genre radio fires when it finishes');
               }
             });
           }
@@ -1103,30 +1129,81 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
   }
 
   Future<void> _startGenreRadioAsync(List<Song> completedQueue) async {
-    final lastSong = completedQueue.last;
-    final serverId = lastSong.serverId.isNotEmpty ? lastSong.serverId : lastSong.id;
-    rlog('[GenreRadio] fetching suggestions based on: ${lastSong.title}');
+    rlog('[GenreRadio] playlist finished — ${completedQueue.length} songs, '
+        'first: "${completedQueue.first.title}", last: "${completedQueue.last.title}"');
+
+    // The LAST song of the playlist is the pivot: its YouTube "Up Next"
+    // suggestions drive the follow-up queue.
+    final seed = completedQueue.last;
+    rlog('[GenreRadio] seed (last song): "${seed.title}" (${seed.artist}) '
+        'videoId=${seed.id} genres=${seed.genres}');
+
+    final playedIds = completedQueue.map((s) => s.id).toSet();
+    // Avoid suggestion clusters around the same artist: exclude every
+    // artist already prominent in the finished playlist.
+    final playedArtists = completedQueue
+        .map((s) => s.artist.toLowerCase().trim())
+        .where((a) => a.isNotEmpty)
+        .toSet();
+
+    final seedGenre = seed.genres.isNotEmpty ? seed.genres.first.trim() : '';
+    final label = seedGenre.isNotEmpty ? seedGenre : seed.artist;
+    rlog('[GenreRadio] genre="$seedGenre", '
+        '${playedIds.length} played ids, ${playedArtists.length} played artists to filter');
 
     try {
-      final playedIds = completedQueue.map((s) => s.id).toSet();
-      final suggested = await _serverService.generatePlaylist(serverId, limit: 25);
-      final fresh = suggested.where((s) => !playedIds.contains(s.id)).toList();
+      // 1. YouTube "Up Next" suggestions for the last song (InnerTube next
+      //    endpoint, full enrichment server-side: Gemini + Last.fm + Firestore).
+      List<Song> suggested = [];
+      try {
+        suggested = await _serverService.getRelatedSongs(seed.id, limit: 25);
+        rlog('[GenreRadio] related (Up Next) returned ${suggested.length} songs');
+      } catch (e) {
+        rlog('[GenreRadio] related call failed: $e');
+      }
 
+      // 2. Fallback: genre playlist from the server.
+      if (suggested.isEmpty) {
+        final serverId = seed.serverId.isNotEmpty ? seed.serverId : seed.id;
+        rlog('[GenreRadio] no related results — falling back to genreFirst playlist for $serverId');
+        suggested = await _serverService.generatePlaylist(serverId, limit: 25, genreFirst: true);
+        rlog('[GenreRadio] fallback returned ${suggested.length} songs');
+      }
+
+      final fresh = suggested.where((s) =>
+          !playedIds.contains(s.id) &&
+          !playedArtists.contains(s.artist.toLowerCase().trim())
+      ).toList();
+      rlog('[GenreRadio] after played/artist filter: ${fresh.length} songs '
+          '(${suggested.length - fresh.length} filtered out)');
+
+      // Last resort: allow same-artist related songs rather than nothing.
+      var radioSongs = fresh;
       if (fresh.isEmpty) {
-        rlog('[GenreRadio] no suggestions returned, falling back');
+        radioSongs = suggested.where((s) => !playedIds.contains(s.id)).toList();
+        rlog('[GenreRadio] same-artist filter left nothing — using ${radioSongs.length} unfiltered');
+      }
+
+      if (radioSongs.isEmpty) {
+        rlog('[GenreRadio] no suggestions returned, falling back to _fetchAndPlaySuggestion');
         _fetchAndPlaySuggestion();
         return;
       }
 
-      _genreRadioLabel = lastSong.artist;
+      radioSongs.shuffle();
+      _genreRadioLabel = label;
       // Append after the completed playlist so prev button still works.
-      _normalQueue = [...completedQueue, ...fresh];
+      _normalQueue = [...completedQueue, ...radioSongs];
       _normalIndex = completedQueue.length;
       _historyService.saveQueue(_normalQueue, _normalIndex);
       _updateAudioHandlerQueue();
       notifyListeners();
 
-      await playSong(fresh.first, queue: _normalQueue, fromQueue: true);
+      rlog('[GenreRadio] label="$label", ${radioSongs.length} radio songs queued '
+          '(queue total: ${_normalQueue.length}), starting "${radioSongs.first.title}" '
+          'by ${radioSongs.first.artist}');
+
+      await playSong(radioSongs.first, queue: _normalQueue, fromQueue: true);
     } catch (e) {
       rlog('[GenreRadio] error: $e');
       _fetchAndPlaySuggestion();

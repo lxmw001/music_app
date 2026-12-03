@@ -251,8 +251,8 @@ abstract class AppLocalizations {
   /// No description provided for @playerMoreLike.
   ///
   /// In en, this message translates to:
-  /// **'MORE LIKE {artist}'**
-  String playerMoreLike(String artist);
+  /// **'{genre} RADIO'**
+  String playerMoreLike(String genre);
 
   /// No description provided for @playerQueue.
   ///

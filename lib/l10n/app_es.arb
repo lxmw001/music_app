@@ -25,9 +25,9 @@
   "playerNowPlaying": "Reproduciendo",
   "playerNowPlayingLabel": "Reproduciendo ahora",
   "playerPlayingFromQueue": "REPRODUCIENDO DE LA LISTA",
-  "playerMoreLike": "MÁS COMO {artist}",
+  "playerMoreLike": "RADIO {genre}",
   "@playerMoreLike": {
-    "placeholders": { "artist": { "type": "String" } }
+    "placeholders": { "genre": { "type": "String" } }
   },
   "playerQueue": "A continuación",
   "playerLyrics": "Letra",

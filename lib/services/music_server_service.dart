@@ -113,16 +113,35 @@ class MusicServerService {
     }
   }
 
-  Future<List<Song>> generatePlaylist(String id, {int limit = 30, String? search}) async {
+  Future<List<Song>> generatePlaylist(String id, {int limit = 30, String? search, bool genreFirst = false}) async {
     var path = '/songs/$id/generate-playlist?limit=$limit';
     if (search != null && search.isNotEmpty) path += '&search=${Uri.encodeComponent(search)}';
-    
+    if (genreFirst) path += '&genreFirst=true';
+
     try {
-      final data = await _api.get(path);
+      // Fresh generation runs a YouTube search + Gemini classification —
+      // ~14s server-side. The default 15s ApiService timeout made this
+      // fail most of the time, killing both the manual-pick auto-playlist
+      // and the post-playlist genre radio.
+      final data = await _api.get(path, timeout: const Duration(seconds: 40));
       final List songs = data is List ? data : (data['songs'] as List? ?? []);
       return _mapSongs(songs);
     } catch (e) {
       rlog('[MusicServer] generate-playlist error: $e');
+      return [];
+    }
+  }
+
+  Future<List<Song>> getRelatedSongs(String videoId, {int limit = 25}) async {
+    try {
+      // Full pipeline server-side (Gemini + Last.fm + Firestore) — allow
+      // the same generous window as generatePlaylist.
+      final data = await _api.get('/songs/$videoId/related?limit=$limit',
+          timeout: const Duration(seconds: 40));
+      final List songs = data is List ? data : (data['songs'] as List? ?? []);
+      return _mapSongs(songs);
+    } catch (e) {
+      rlog('[MusicServer] related error: $e');
       return [];
     }
   }
