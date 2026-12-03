@@ -132,6 +132,20 @@ class MusicServerService {
     }
   }
 
+  Future<List<Song>> getRelatedSongs(String videoId, {int limit = 25}) async {
+    try {
+      // Full pipeline server-side (Gemini + Last.fm + Firestore) — allow
+      // the same generous window as generatePlaylist.
+      final data = await _api.get('/songs/$videoId/related?limit=$limit',
+          timeout: const Duration(seconds: 40));
+      final List songs = data is List ? data : (data['songs'] as List? ?? []);
+      return _mapSongs(songs);
+    } catch (e) {
+      rlog('[MusicServer] related error: $e');
+      return [];
+    }
+  }
+
   // ── Vibes ──────────────────────────────────────────────────────────────────
 
   static const _vibesCacheKey = 'server_vibes_cache';

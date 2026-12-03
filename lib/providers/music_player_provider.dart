@@ -693,7 +693,6 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
       _genreRadioLabel = null; // reset when user starts a new song manually
 
       if (queue != null) {
-        _radioOriginSong = null; // playlist play — radio seeds from last song
         _normalQueue = queue;
         _normalIndex = _normalQueue.indexWhere((s) => s.id == song.id);
         if (_normalIndex < 0) _normalIndex = 0;
@@ -706,11 +705,8 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
         _isSeeding = false;
         _pendingSeedQueries = [];
         _usedSeedQueries.clear();
-        // Remember the manual pick: the first genre radio after the
-        // generated playlist finishes uses THIS song's genre.
-        _radioOriginSong = song;
         rlog('[AutoPlaylist] manual pick: "${song.title}" (${song.artist}) '
-            'genres=${song.genres} — radio will use this seed');
+            'genres=${song.genres}');
 
         Future.delayed(const Duration(seconds: 5), () {
             if (!_isFastModeActive && !_isHandlingStreamFailure && (_currentPlayRequestId == song.id || _currentSong?.id == song.id)) {
@@ -1126,12 +1122,6 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
     }
   }
 
-  /// The manually picked song that seeded the current auto-playlist.
-  /// The FIRST genre radio after it finishes uses THIS song's genre;
-  /// subsequent radios use the last song of the previous radio so the
-  /// genre evolves and results differ.
-  Song? _radioOriginSong;
-
   /// Called when a playlist finishes. Fetches suggested songs based on the
   /// last song played and continues playback.
   void _startGenreRadio(List<Song> completedQueue) {
@@ -1142,23 +1132,11 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
     rlog('[GenreRadio] playlist finished — ${completedQueue.length} songs, '
         'first: "${completedQueue.first.title}", last: "${completedQueue.last.title}"');
 
-    final isFirstRadio = _radioOriginSong != null &&
-        completedQueue.isNotEmpty &&
-        completedQueue.first.id == _radioOriginSong!.id;
-
-    // Seed song: the manual pick for the first radio, the last song for
-    // subsequent ones (its genre drives the next search).
-    final Song seed;
-    if (isFirstRadio) {
-      seed = _radioOriginSong!;
-      _radioOriginSong = null;
-      rlog('[GenreRadio] FIRST radio — using genre of manually picked seed: '
-          '"${seed.title}" (${seed.artist}) genres=${seed.genres}');
-    } else {
-      seed = completedQueue.last;
-      rlog('[GenreRadio] subsequent radio — using genre of last song: '
-          '"${seed.title}" (${seed.artist}) genres=${seed.genres}');
-    }
+    // The LAST song of the playlist is the pivot: its YouTube "Up Next"
+    // suggestions drive the follow-up queue.
+    final seed = completedQueue.last;
+    rlog('[GenreRadio] seed (last song): "${seed.title}" (${seed.artist}) '
+        'videoId=${seed.id} genres=${seed.genres}');
 
     final playedIds = completedQueue.map((s) => s.id).toSet();
     // Avoid suggestion clusters around the same artist: exclude every
@@ -1174,15 +1152,23 @@ class MusicPlayerProviderImpl extends MusicPlayerProvider {
         '${playedIds.length} played ids, ${playedArtists.length} played artists to filter');
 
     try {
-      // Server generatePlaylist is genre-first (searches '<genre> best
-      // songs' pivoting on the SEED song's genre). Fresh search-youtube
-      // queries take 27-40s server-side — too slow for auto-advance.
-      final serverId = seed.serverId.isNotEmpty ? seed.serverId : seed.id;
-      rlog('[GenreRadio] requesting genre playlist for seed serverId=$serverId genre=$seedGenre');
-      // genreFirst=true: server searches '<genre> best songs' instead of
-      // the artist-based query (which is for the FIRST playlist only).
-      final suggested = await _serverService.generatePlaylist(serverId, limit: 25, genreFirst: true);
-      rlog('[GenreRadio] server returned ${suggested.length} songs');
+      // 1. YouTube "Up Next" suggestions for the last song (InnerTube next
+      //    endpoint, full enrichment server-side: Gemini + Last.fm + Firestore).
+      List<Song> suggested = [];
+      try {
+        suggested = await _serverService.getRelatedSongs(seed.id, limit: 25);
+        rlog('[GenreRadio] related (Up Next) returned ${suggested.length} songs');
+      } catch (e) {
+        rlog('[GenreRadio] related call failed: $e');
+      }
+
+      // 2. Fallback: genre playlist from the server.
+      if (suggested.isEmpty) {
+        final serverId = seed.serverId.isNotEmpty ? seed.serverId : seed.id;
+        rlog('[GenreRadio] no related results — falling back to genreFirst playlist for $serverId');
+        suggested = await _serverService.generatePlaylist(serverId, limit: 25, genreFirst: true);
+        rlog('[GenreRadio] fallback returned ${suggested.length} songs');
+      }
 
       final fresh = suggested.where((s) =>
           !playedIds.contains(s.id) &&
